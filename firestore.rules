@@ -1,0 +1,822 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES & RBAC HELPERS
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string
+        && id.size() >= 5
+        && id.size() <= 120
+        && id == id.lower()
+        && id.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function memberDocPath(email) {
+      return /databases/$(database)/documents/workspaceMembers/$(email);
+    }
+
+    function hasMemberDoc() {
+      return isVerified() && exists(memberDocPath(authEmail()));
+    }
+
+    function memberData() {
+      return get(memberDocPath(authEmail())).data;
+    }
+
+    function isActiveMember() {
+      return hasMemberDoc() && memberData().active == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && authEmail() == 'gaddielarcila@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isActiveMember() && memberData().role == 'administrador');
+    }
+
+    function isPanadero() {
+      return isActiveMember() && memberData().role == 'panadero';
+    }
+
+    function isCaja() {
+      return isActiveMember() && memberData().role == 'caja';
+    }
+
+    function isWorkspaceMember() {
+      return isBootstrapAdmin() || isActiveMember();
+    }
+
+    function isWorkspaceDoc(ownerId) {
+      return isWorkspaceMember() && ownerId == 'erp_workspace';
+    }
+
+    function isLegacyAdminOwner(ownerId) {
+      return isAdmin() && ownerId == request.auth.uid;
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOptionalDateStr(d) {
+      return d is string && (d.size() == 0 || (d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    function isPosNumber(val) {
+      return val is number && val > 0;
+    }
+
+    function isTimestampsValidOnCreate(data) {
+      return data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function isTimestampsValidOnUpdate(data) {
+      return data.createdAt == existing().createdAt && data.updatedAt == request.time;
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================================
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+        'ownerId', 'adminUid', 'adminEmail', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'adminUid', 'adminEmail', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == 'erp_workspace'
+      && isBoundedString(data.adminUid, 1, 128)
+      && isValidEmailId(data.adminEmail);
+    }
+
+    function isValidWorkspaceMember(data) {
+      return data.keys().hasAll([
+        'ownerId', 'email', 'displayName', 'role', 'active', 'uid', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'email', 'displayName', 'role', 'active', 'uid', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == 'erp_workspace'
+      && isValidEmailId(data.email)
+      && isBoundedString(data.displayName, 1, 120)
+      && data.role in ['administrador', 'panadero', 'caja']
+      && data.active is bool
+      && isBoundedString(data.uid, 0, 128);
+    }
+
+    function isValidBusinessSettings(data) {
+      return data.keys().hasAll([
+        'ownerId', 'businessName', 'currency', 'timezone',
+        'safetyStockDefault', 'paymentMethods', 'segmentationConfig',
+        'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'businessName', 'currency', 'timezone',
+        'safetyStockDefault', 'paymentMethods', 'segmentationConfig',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.businessName, 1, 120)
+      && data.currency in ['PEN', 'USD', 'EUR']
+      && isBoundedString(data.timezone, 1, 64)
+      && isNonNegNumber(data.safetyStockDefault)
+      && data.paymentMethods is list && data.paymentMethods.size() >= 1 && data.paymentMethods.size() <= 10
+      && data.paymentMethods[0] is string && data.paymentMethods[0].size() <= 40
+      && data.segmentationConfig is map
+      && data.segmentationConfig.keys().hasAll(['frequentMinPurchases', 'vipMinSpent', 'inactiveDays'])
+      && data.segmentationConfig.keys().hasOnly(['frequentMinPurchases', 'vipMinSpent', 'inactiveDays'])
+      && isNonNegNumber(data.segmentationConfig.frequentMinPurchases)
+      && isNonNegNumber(data.segmentationConfig.vipMinSpent)
+      && isNonNegNumber(data.segmentationConfig.inactiveDays);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'description', 'type', 'weightGrams',
+        'presentation', 'suggestedPrice', 'estimatedCost', 'minStock',
+        'maxStock', 'imageUrl', 'volumePricing', 'status', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'name', 'description', 'type', 'weightGrams',
+        'presentation', 'suggestedPrice', 'estimatedCost', 'minStock',
+        'maxStock', 'imageUrl', 'volumePricing', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.name, 1, 120)
+      && isBoundedString(data.description, 0, 500)
+      && isBoundedString(data.type, 1, 60)
+      && isPosNumber(data.weightGrams)
+      && isBoundedString(data.presentation, 1, 80)
+      && isNonNegNumber(data.suggestedPrice)
+      && isNonNegNumber(data.estimatedCost)
+      && isNonNegNumber(data.minStock)
+      && isNonNegNumber(data.maxStock)
+      && isBoundedString(data.imageUrl, 0, 300)
+      && data.volumePricing is list && data.volumePricing.size() <= 10
+      && (data.volumePricing.size() == 0 || (data.volumePricing[0] is map && data.volumePricing[0].keys().hasOnly(['minQty', 'unitPrice'])))
+      && data.status in ['activo', 'inactivo'];
+    }
+
+    function isValidPriceHistory(data) {
+      return data.keys().hasAll([
+        'ownerId', 'productId', 'productName', 'previousPrice', 'newPrice',
+        'previousCost', 'newCost', 'reason', 'changedBy', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'productId', 'productName', 'previousPrice', 'newPrice',
+        'previousCost', 'newCost', 'reason', 'changedBy', 'createdAt'
+      ])
+      && isValidId(data.ownerId)
+      && isValidId(data.productId)
+      && isBoundedString(data.productName, 1, 120)
+      && isNonNegNumber(data.previousPrice)
+      && isNonNegNumber(data.newPrice)
+      && isNonNegNumber(data.previousCost)
+      && isNonNegNumber(data.newCost)
+      && isBoundedString(data.reason, 0, 250)
+      && isBoundedString(data.changedBy, 1, 120);
+    }
+
+    function isValidSpecialPrice(data) {
+      return data.keys().hasAll([
+        'ownerId', 'productId', 'productName', 'customerId', 'customerName',
+        'specialPrice', 'notes', 'active', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'productId', 'productName', 'customerId', 'customerName',
+        'specialPrice', 'notes', 'active', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isValidId(data.productId)
+      && isBoundedString(data.productName, 1, 120)
+      && isValidId(data.customerId)
+      && isBoundedString(data.customerName, 1, 120)
+      && isNonNegNumber(data.specialPrice)
+      && isBoundedString(data.notes, 0, 250)
+      && data.active is bool;
+    }
+
+    function isValidLot(data) {
+      return data.keys().hasAll([
+        'ownerId', 'lotCode', 'productId', 'productName', 'variant',
+        'productionDate', 'physicalStock', 'committedStock', 'availableStock',
+        'unitCost', 'location', 'status', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'lotCode', 'productId', 'productName', 'variant',
+        'productionDate', 'physicalStock', 'committedStock', 'availableStock',
+        'unitCost', 'location', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.lotCode, 1, 64)
+      && isValidId(data.productId)
+      && isBoundedString(data.productName, 1, 120)
+      && isBoundedString(data.variant, 1, 80)
+      && isValidDateStr(data.productionDate)
+      && isNonNegNumber(data.physicalStock)
+      && isNonNegNumber(data.committedStock)
+      && isNonNegNumber(data.availableStock)
+      && data.committedStock <= data.physicalStock
+      && data.availableStock == data.physicalStock - data.committedStock
+      && isNonNegNumber(data.unitCost)
+      && isBoundedString(data.location, 0, 100)
+      && data.status in ['disponible', 'stock_bajo', 'agotado', 'anulado'];
+    }
+
+    function isValidProduction(data) {
+      return data.keys().hasAll([
+        'ownerId', 'productionCode', 'producedAt', 'productionDate', 'productId',
+        'productName', 'variant', 'quantityProduced', 'weightGrams', 'lotId',
+        'lotCode', 'costBreakdown', 'totalCost', 'unitCost', 'hasCostData',
+        'responsible', 'observations', 'status', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'productionCode', 'producedAt', 'productionDate', 'productId',
+        'productName', 'variant', 'quantityProduced', 'weightGrams', 'lotId',
+        'lotCode', 'costBreakdown', 'totalCost', 'unitCost', 'hasCostData',
+        'responsible', 'observations', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.productionCode, 1, 40)
+      && isBoundedString(data.producedAt, 1, 40)
+      && isValidDateStr(data.productionDate)
+      && isValidId(data.productId)
+      && isBoundedString(data.productName, 1, 120)
+      && isBoundedString(data.variant, 1, 80)
+      && isPosNumber(data.quantityProduced)
+      && isPosNumber(data.weightGrams)
+      && isValidId(data.lotId)
+      && isBoundedString(data.lotCode, 1, 64)
+      && data.costBreakdown is map
+      && data.costBreakdown.keys().hasAll(['ingredients', 'packaging', 'labor', 'other'])
+      && data.costBreakdown.keys().hasOnly(['ingredients', 'packaging', 'labor', 'other'])
+      && isNonNegNumber(data.costBreakdown.ingredients)
+      && isNonNegNumber(data.costBreakdown.packaging)
+      && isNonNegNumber(data.costBreakdown.labor)
+      && isNonNegNumber(data.costBreakdown.other)
+      && isNonNegNumber(data.totalCost)
+      && isNonNegNumber(data.unitCost)
+      && data.hasCostData is bool
+      && isBoundedString(data.responsible, 1, 100)
+      && isBoundedString(data.observations, 0, 500)
+      && data.status in ['confirmada', 'anulada'];
+    }
+
+    function isValidInventoryMovement(data) {
+      return data.keys().hasAll([
+        'ownerId', 'movementCode', 'movementDate', 'productId', 'productName',
+        'lotId', 'lotCode', 'type', 'quantity', 'stockBefore', 'stockAfter',
+        'committedBefore', 'committedAfter', 'reason', 'referenceType',
+        'referenceId', 'referenceCode', 'responsibleUser', 'observations', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'movementCode', 'movementDate', 'productId', 'productName',
+        'lotId', 'lotCode', 'type', 'quantity', 'stockBefore', 'stockAfter',
+        'committedBefore', 'committedAfter', 'reason', 'referenceType',
+        'referenceId', 'referenceCode', 'responsibleUser', 'observations', 'createdAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.movementCode, 1, 40)
+      && isValidDateStr(data.movementDate)
+      && isValidId(data.productId)
+      && isBoundedString(data.productName, 1, 120)
+      && isValidId(data.lotId)
+      && isBoundedString(data.lotCode, 1, 64)
+      && data.type in [
+        'entrada_produccion', 'salida_venta', 'salida_reserva',
+        'ajuste_positivo', 'ajuste_negativo', 'devolucion',
+        'merma', 'producto_danado', 'anulacion'
+      ]
+      && isPosNumber(data.quantity)
+      && isNonNegNumber(data.stockBefore)
+      && isNonNegNumber(data.stockAfter)
+      && isNonNegNumber(data.committedBefore)
+      && isNonNegNumber(data.committedAfter)
+      && isBoundedString(data.reason, 1, 250)
+      && data.referenceType in ['produccion', 'venta', 'reserva', 'ajuste', 'sistema']
+      && isBoundedString(data.referenceId, 0, 128)
+      && isBoundedString(data.referenceCode, 0, 64)
+      && isBoundedString(data.responsibleUser, 1, 120)
+      && isBoundedString(data.observations, 0, 400);
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll([
+        'ownerId', 'customerCode', 'fullName', 'dniCe', 'phone', 'whatsapp',
+        'email', 'address', 'birthDate', 'preferences', 'observations',
+        'status', 'loyaltyPoints', 'registeredDate', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'customerCode', 'fullName', 'dniCe', 'phone', 'whatsapp',
+        'email', 'address', 'birthDate', 'preferences', 'observations',
+        'status', 'loyaltyPoints', 'registeredDate', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.customerCode, 1, 40)
+      && isBoundedString(data.fullName, 1, 120)
+      && isBoundedString(data.dniCe, 0, 30)
+      && isBoundedString(data.phone, 0, 30)
+      && isBoundedString(data.whatsapp, 0, 30)
+      && isBoundedString(data.email, 0, 120)
+      && isBoundedString(data.address, 0, 250)
+      && isValidOptionalDateStr(data.birthDate)
+      && isBoundedString(data.preferences, 0, 250)
+      && isBoundedString(data.observations, 0, 500)
+      && data.status in ['activo', 'inactivo']
+      && isNonNegNumber(data.loyaltyPoints)
+      && isValidDateStr(data.registeredDate);
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll([
+        'ownerId', 'saleNumber', 'saleDate', 'saleDateTime', 'customerId',
+        'customerName', 'isOccasional', 'isNationalShipping',
+        'shippingDepartment', 'shippingProvince', 'shippingDistrict',
+        'shippingAddress', 'transportAgency', 'shippingTracking',
+        'items', 'subtotal', 'discountTotal', 'total', 'estimatedCostTotal',
+        'hasCompleteCost', 'paidAmount', 'pendingDebt', 'paymentMethod',
+        'paymentStatus', 'status', 'observations', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'saleNumber', 'saleDate', 'saleDateTime', 'customerId',
+        'customerName', 'isOccasional', 'isNationalShipping',
+        'shippingDepartment', 'shippingProvince', 'shippingDistrict',
+        'shippingAddress', 'transportAgency', 'shippingTracking',
+        'items', 'subtotal', 'discountTotal', 'total', 'estimatedCostTotal',
+        'hasCompleteCost', 'paidAmount', 'pendingDebt', 'paymentMethod',
+        'paymentStatus', 'status', 'observations', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.saleNumber, 1, 40)
+      && isValidDateStr(data.saleDate)
+      && isBoundedString(data.saleDateTime, 1, 40)
+      && isBoundedString(data.customerId, 0, 128)
+      && isBoundedString(data.customerName, 1, 120)
+      && data.isOccasional is bool
+      && data.isNationalShipping is bool
+      && isBoundedString(data.shippingDepartment, 0, 60)
+      && isBoundedString(data.shippingProvince, 0, 60)
+      && isBoundedString(data.shippingDistrict, 0, 60)
+      && isBoundedString(data.shippingAddress, 0, 250)
+      && isBoundedString(data.transportAgency, 0, 80)
+      && isBoundedString(data.shippingTracking, 0, 60)
+      && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+      && data.items[0] is map
+      && isNonNegNumber(data.subtotal)
+      && isNonNegNumber(data.discountTotal)
+      && isNonNegNumber(data.total)
+      && isNonNegNumber(data.estimatedCostTotal)
+      && data.hasCompleteCost is bool
+      && isNonNegNumber(data.paidAmount)
+      && isNonNegNumber(data.pendingDebt)
+      && isBoundedString(data.paymentMethod, 1, 40)
+      && data.paymentStatus in ['pagado', 'parcial', 'pendiente']
+      && data.status in ['confirmada', 'anulada']
+      && isBoundedString(data.observations, 0, 500);
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll([
+        'ownerId', 'reservationNumber', 'createdDate', 'customerId',
+        'customerName', 'customerPhone', 'isNationalShipping',
+        'shippingDepartment', 'shippingProvince', 'shippingDistrict',
+        'shippingAddress', 'transportAgency', 'shippingTracking',
+        'items', 'total', 'advancePaid', 'balancePending',
+        'expectedDeliveryDate', 'expectedDeliveryTime', 'actualDeliveryDate',
+        'paymentMethod', 'paymentStatus', 'deliveryStatus', 'stockCommitted',
+        'payments', 'observations', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'reservationNumber', 'createdDate', 'customerId',
+        'customerName', 'customerPhone', 'isNationalShipping',
+        'shippingDepartment', 'shippingProvince', 'shippingDistrict',
+        'shippingAddress', 'transportAgency', 'shippingTracking',
+        'items', 'total', 'advancePaid', 'balancePending',
+        'expectedDeliveryDate', 'expectedDeliveryTime', 'actualDeliveryDate',
+        'paymentMethod', 'paymentStatus', 'deliveryStatus', 'stockCommitted',
+        'payments', 'observations', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.reservationNumber, 1, 40)
+      && isValidDateStr(data.createdDate)
+      && isValidId(data.customerId)
+      && isBoundedString(data.customerName, 1, 120)
+      && isBoundedString(data.customerPhone, 0, 30)
+      && data.isNationalShipping is bool
+      && isBoundedString(data.shippingDepartment, 0, 60)
+      && isBoundedString(data.shippingProvince, 0, 60)
+      && isBoundedString(data.shippingDistrict, 0, 60)
+      && isBoundedString(data.shippingAddress, 0, 250)
+      && isBoundedString(data.transportAgency, 0, 80)
+      && isBoundedString(data.shippingTracking, 0, 60)
+      && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+      && data.items[0] is map
+      && isNonNegNumber(data.total)
+      && isNonNegNumber(data.advancePaid)
+      && isNonNegNumber(data.balancePending)
+      && isValidDateStr(data.expectedDeliveryDate)
+      && isBoundedString(data.expectedDeliveryTime, 0, 10)
+      && isValidOptionalDateStr(data.actualDeliveryDate)
+      && isBoundedString(data.paymentMethod, 1, 40)
+      && data.paymentStatus in ['pendiente', 'parcial', 'pagada']
+      && data.deliveryStatus in ['pendiente', 'confirmada', 'lista', 'entrega_parcial', 'entregada', 'cancelada']
+      && data.stockCommitted is bool
+      && data.payments is list && data.payments.size() <= 30
+      && (data.payments.size() == 0 || data.payments[0] is map)
+      && isBoundedString(data.observations, 0, 500);
+    }
+
+    function isValidProductionPlan(data) {
+      return data.keys().hasAll([
+        'ownerId', 'planCode', 'targetDate', 'productId', 'productName',
+        'estimatedDemand', 'confirmedReservations', 'projectedAvailableStock',
+        'safetyStock', 'recommendedQty', 'plannedQty', 'confidenceLevel',
+        'status', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'planCode', 'targetDate', 'productId', 'productName',
+        'estimatedDemand', 'confirmedReservations', 'projectedAvailableStock',
+        'safetyStock', 'recommendedQty', 'plannedQty', 'confidenceLevel',
+        'status', 'notes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.planCode, 1, 40)
+      && isValidDateStr(data.targetDate)
+      && isValidId(data.productId)
+      && isBoundedString(data.productName, 1, 120)
+      && isNonNegNumber(data.estimatedDemand)
+      && isNonNegNumber(data.confirmedReservations)
+      && data.projectedAvailableStock is number
+      && isNonNegNumber(data.safetyStock)
+      && isNonNegNumber(data.recommendedQty)
+      && isNonNegNumber(data.plannedQty)
+      && data.confidenceLevel in ['alta', 'media', 'baja']
+      && data.status in ['borrador', 'aprobado', 'completado', 'cancelado']
+      && isBoundedString(data.notes, 0, 300);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+        'ownerId', 'module', 'action', 'description', 'referenceCode', 'userEmail', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'module', 'action', 'description', 'referenceCode', 'userEmail', 'createdAt'
+      ])
+      && isValidId(data.ownerId)
+      && isBoundedString(data.module, 1, 40)
+      && isBoundedString(data.action, 1, 80)
+      && isBoundedString(data.description, 1, 400)
+      && isBoundedString(data.referenceCode, 0, 64)
+      && isBoundedString(data.userEmail, 1, 120);
+    }
+
+    // =========================================================================
+    // WORKSPACE & ROLE MEMBERSHIP MATCH BLOCKS
+    // =========================================================================
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /workspaces/{workspaceId} {
+      allow get: if isVerified() && workspaceId == 'erp_workspace'
+        && (resource == null || isWorkspaceMember());
+      allow list: if false;
+      allow create: if isVerified() && workspaceId == 'erp_workspace'
+        && !exists(/databases/$(database)/documents/workspaces/erp_workspace)
+        && isValidWorkspace(incoming())
+        && incoming().adminUid == request.auth.uid
+        && incoming().adminEmail == authEmail()
+        && isTimestampsValidOnCreate(incoming());
+      allow update, delete: if false;
+    }
+
+    match /workspaceMembers/{memberEmail} {
+      allow get: if isVerified() && isValidEmailId(memberEmail)
+        && (memberEmail == authEmail() || isAdmin());
+      allow list: if isAdmin() && existing().ownerId == 'erp_workspace';
+      allow create: if isVerified() && isValidEmailId(memberEmail)
+        && isValidWorkspaceMember(incoming())
+        && incoming().email == memberEmail
+        && isTimestampsValidOnCreate(incoming())
+        && (
+          isAdmin()
+          || (
+            !exists(/databases/$(database)/documents/workspaces/erp_workspace)
+            && memberEmail == authEmail()
+            && incoming().role == 'administrador'
+            && incoming().active == true
+          )
+        );
+      allow update: if isVerified() && isValidEmailId(memberEmail)
+        && isValidWorkspaceMember(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().email == existing().email
+        && isTimestampsValidOnUpdate(incoming())
+        && (
+          (isAdmin()
+            && (memberEmail != authEmail() || (incoming().role == existing().role && incoming().active == existing().active))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'active', 'uid', 'updatedAt'
+            ]))
+          || (
+            memberEmail == authEmail()
+            && existing().active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'uid', 'displayName', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidEmailId(memberEmail)
+        && existing().ownerId == 'erp_workspace'
+        && memberEmail != authEmail();
+    }
+
+    // =========================================================================
+    // SHARED ERP OPERATIONAL COLLECTIONS (ownerId == 'erp_workspace')
+    // =========================================================================
+    match /businessSettings/{settingId} {
+      allow get: if isValidId(settingId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(settingId) && isAdmin()
+        && isValidBusinessSettings(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && settingId == 'erp_workspace'
+        && isTimestampsValidOnCreate(incoming());
+      allow update: if isValidId(settingId) && isAdmin()
+        && isWorkspaceDoc(existing().ownerId)
+        && isValidBusinessSettings(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isTimestampsValidOnUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'currency', 'timezone', 'safetyStockDefault',
+          'paymentMethods', 'segmentationConfig', 'updatedAt'
+        ]);
+      allow delete: if isValidId(settingId) && isLegacyAdminOwner(existing().ownerId);
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(productId) && (isAdmin() || isPanadero())
+        && isValidProduct(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && isTimestampsValidOnCreate(incoming());
+      allow update: if isValidId(productId) && (isAdmin() || isPanadero())
+        && isWorkspaceDoc(existing().ownerId)
+        && isValidProduct(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isTimestampsValidOnUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'type', 'weightGrams', 'presentation',
+          'suggestedPrice', 'estimatedCost', 'minStock', 'maxStock',
+          'imageUrl', 'volumePricing', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(productId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /priceHistory/{historyId} {
+      allow get: if isValidId(historyId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(historyId) && (isAdmin() || isPanadero())
+        && isValidPriceHistory(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/products/$(incoming().productId));
+      allow update: if false;
+      allow delete: if isValidId(historyId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /specialPrices/{specialPriceId} {
+      allow get: if isValidId(specialPriceId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(specialPriceId) && (isAdmin() || isCaja())
+        && isValidSpecialPrice(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && isTimestampsValidOnCreate(incoming())
+        && exists(/databases/$(database)/documents/products/$(incoming().productId))
+        && exists(/databases/$(database)/documents/customers/$(incoming().customerId));
+      allow update: if isValidId(specialPriceId) && (isAdmin() || isCaja())
+        && isWorkspaceDoc(existing().ownerId)
+        && isValidSpecialPrice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isTimestampsValidOnUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'specialPrice', 'notes', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(specialPriceId) && ((isWorkspaceDoc(existing().ownerId) && (isAdmin() || isCaja())) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /lots/{lotId} {
+      allow get: if isValidId(lotId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(lotId) && (isAdmin() || isPanadero())
+        && isValidLot(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && isTimestampsValidOnCreate(incoming())
+        && exists(/databases/$(database)/documents/products/$(incoming().productId));
+      allow update: if isValidId(lotId) && isWorkspaceMember()
+        && isWorkspaceDoc(existing().ownerId)
+        && existing().status != 'anulado'
+        && isValidLot(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().productId == existing().productId
+        && isTimestampsValidOnUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'physicalStock', 'committedStock', 'availableStock', 'unitCost', 'status', 'location', 'updatedAt'
+        ]);
+      allow delete: if isValidId(lotId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /productions/{productionId} {
+      allow get: if isValidId(productionId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(productionId) && (isAdmin() || isPanadero())
+        && isValidProduction(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && incoming().status == 'confirmada'
+        && isTimestampsValidOnCreate(incoming())
+        && exists(/databases/$(database)/documents/products/$(incoming().productId))
+        && existsAfter(/databases/$(database)/documents/lots/$(incoming().lotId));
+      allow update: if isValidId(productionId) && (isAdmin() || isPanadero())
+        && isWorkspaceDoc(existing().ownerId)
+        && existing().status != 'anulada'
+        && isValidProduction(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().lotId == existing().lotId
+        && isTimestampsValidOnUpdate(incoming())
+        && (
+          (incoming().status == 'confirmada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'costBreakdown', 'totalCost', 'unitCost', 'hasCostData', 'responsible', 'observations', 'updatedAt'
+          ])) ||
+          (incoming().status == 'anulada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'observations', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(productionId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /inventoryMovements/{movementId} {
+      allow get: if isValidId(movementId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(movementId) && isWorkspaceMember()
+        && isValidInventoryMovement(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/lots/$(incoming().lotId));
+      allow update: if false;
+      allow delete: if isValidId(movementId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /customers/{customerId} {
+      // PII strictly restricted to administrador & caja
+      allow get: if isValidId(customerId) && ((isWorkspaceDoc(existing().ownerId) && (isAdmin() || isCaja())) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if (isAdmin() || isCaja()) && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(customerId) && (isAdmin() || isCaja())
+        && isValidCustomer(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && isTimestampsValidOnCreate(incoming());
+      allow update: if isValidId(customerId) && (isAdmin() || isCaja())
+        && isWorkspaceDoc(existing().ownerId)
+        && isValidCustomer(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isTimestampsValidOnUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'dniCe', 'phone', 'whatsapp', 'email', 'address', 'birthDate',
+          'preferences', 'observations', 'status', 'loyaltyPoints', 'updatedAt'
+        ]);
+      allow delete: if isValidId(customerId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(saleId) && (isAdmin() || isCaja())
+        && isValidSale(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && incoming().status == 'confirmada'
+        && isTimestampsValidOnCreate(incoming());
+      allow update: if isValidId(saleId) && (isAdmin() || isCaja())
+        && isWorkspaceDoc(existing().ownerId)
+        && existing().status != 'anulada'
+        && isValidSale(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isTimestampsValidOnUpdate(incoming())
+        && (
+          (incoming().status == 'confirmada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'paidAmount', 'pendingDebt', 'paymentStatus', 'paymentMethod', 'observations', 'updatedAt'
+          ])) ||
+          (incoming().status == 'confirmada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'isNationalShipping', 'shippingTracking', 'transportAgency', 'updatedAt'
+          ])) ||
+          (incoming().status == 'confirmada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerId', 'customerName', 'isOccasional', 'updatedAt'
+          ])) ||
+          (incoming().status == 'anulada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'observations', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(saleId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(reservationId) && (isAdmin() || isCaja())
+        && isValidReservation(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && incoming().deliveryStatus != 'cancelada'
+        && isTimestampsValidOnCreate(incoming())
+        && exists(/databases/$(database)/documents/customers/$(incoming().customerId));
+      allow update: if isValidId(reservationId) && (isAdmin() || isCaja())
+        && isWorkspaceDoc(existing().ownerId)
+        && existing().deliveryStatus != 'cancelada'
+        && !(existing().deliveryStatus == 'entregada' && existing().paymentStatus == 'pagada')
+        && isValidReservation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().customerId == existing().customerId
+        && isTimestampsValidOnUpdate(incoming())
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'items', 'total', 'balancePending', 'expectedDeliveryDate',
+            'expectedDeliveryTime', 'deliveryStatus', 'stockCommitted',
+            'observations', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'advancePaid', 'balancePending', 'paymentStatus', 'paymentMethod',
+            'payments', 'observations', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'isNationalShipping', 'shippingTracking', 'transportAgency', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'items', 'deliveryStatus', 'stockCommitted', 'actualDeliveryDate',
+            'advancePaid', 'balancePending', 'paymentStatus', 'payments',
+            'observations', 'updatedAt'
+          ]) ||
+          (incoming().deliveryStatus == 'cancelada' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'deliveryStatus', 'stockCommitted', 'observations', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(reservationId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /productionPlans/{planId} {
+      allow get: if isValidId(planId) && (isWorkspaceDoc(existing().ownerId) || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isWorkspaceMember() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(planId) && (isAdmin() || isPanadero())
+        && isValidProductionPlan(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && isTimestampsValidOnCreate(incoming())
+        && exists(/databases/$(database)/documents/products/$(incoming().productId));
+      allow update: if isValidId(planId) && (isAdmin() || isPanadero())
+        && isWorkspaceDoc(existing().ownerId)
+        && existing().status != 'completado' && existing().status != 'cancelado'
+        && isValidProductionPlan(incoming())
+        && incoming().ownerId == existing().ownerId
+        && isTimestampsValidOnUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'plannedQty', 'status', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(planId) && ((isWorkspaceDoc(existing().ownerId) && isAdmin()) || isLegacyAdminOwner(existing().ownerId));
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow list: if isAdmin() && (existing().ownerId == 'erp_workspace' || isLegacyAdminOwner(existing().ownerId));
+      allow create: if isValidId(logId) && isWorkspaceMember()
+        && isValidAuditLog(incoming())
+        && incoming().ownerId == 'erp_workspace'
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

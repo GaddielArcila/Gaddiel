@@ -1,0 +1,380 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Registro único del espacio de trabajo compartido y su administrador fundador.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^erp_workspace$" },
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminEmail": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "adminUid", "adminEmail", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Miembro autorizado del espacio compartido y su rol operativo (administrador, panadero, caja).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^erp_workspace$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["administrador", "panadero", "caja"] },
+        "active": { "type": "boolean" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "displayName", "role", "active", "uid", "createdAt", "updatedAt"]
+    },
+    "BusinessSettings": {
+      "title": "BusinessSettings",
+      "description": "Configuración general del negocio, moneda, zona horaria y reglas operativas.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "enum": ["PEN", "USD", "EUR"] },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "safetyStockDefault": { "type": "number" },
+        "paymentMethods": { "type": "array" },
+        "segmentationConfig": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "currency", "timezone", "safetyStockDefault", "paymentMethods", "segmentationConfig", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Catálogo de variedades y presentaciones de panetones.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "weightGrams": { "type": "number" },
+        "presentation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "suggestedPrice": { "type": "number" },
+        "estimatedCost": { "type": "number" },
+        "minStock": { "type": "number" },
+        "maxStock": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "volumePricing": { "type": "array" },
+        "status": { "type": "string", "enum": ["activo", "inactivo"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "description", "type", "weightGrams", "presentation", "suggestedPrice", "estimatedCost", "minStock", "maxStock", "imageUrl", "volumePricing", "status", "createdAt", "updatedAt"]
+    },
+    "PriceHistory": {
+      "title": "PriceHistory",
+      "description": "Historial inmutable de cambios de precio y costo por producto.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "previousPrice": { "type": "number" },
+        "newPrice": { "type": "number" },
+        "previousCost": { "type": "number" },
+        "newCost": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 250 },
+        "changedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "productId", "productName", "previousPrice", "newPrice", "previousCost", "newCost", "reason", "changedBy", "createdAt"]
+    },
+    "SpecialPrice": {
+      "title": "SpecialPrice",
+      "description": "Precios especiales acordados para clientes específicos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "specialPrice": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 250 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "productId", "productName", "customerId", "customerName", "specialPrice", "notes", "active", "createdAt", "updatedAt"]
+    },
+    "Lot": {
+      "title": "Lot",
+      "description": "Lote de inventario con control estricto de stock físico, comprometido y disponible.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lotCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "variant": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "productionDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "physicalStock": { "type": "number" },
+        "committedStock": { "type": "number" },
+        "availableStock": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "location": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["disponible", "stock_bajo", "agotado", "anulado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "lotCode", "productId", "productName", "variant", "productionDate", "physicalStock", "committedStock", "availableStock", "unitCost", "location", "status", "createdAt", "updatedAt"]
+    },
+    "Production": {
+      "title": "Production",
+      "description": "Registro de orden/lote de producción de panetones.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productionCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "producedAt": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "productionDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "variant": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantityProduced": { "type": "number" },
+        "weightGrams": { "type": "number" },
+        "lotId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lotCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "costBreakdown": { "type": "object" },
+        "totalCost": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "hasCostData": { "type": "boolean" },
+        "responsible": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "observations": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["confirmada", "anulada"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "productionCode", "producedAt", "productionDate", "productId", "productName", "variant", "quantityProduced", "weightGrams", "lotId", "lotCode", "costBreakdown", "totalCost", "unitCost", "hasCostData", "responsible", "observations", "status", "createdAt", "updatedAt"]
+    },
+    "InventoryMovement": {
+      "title": "InventoryMovement",
+      "description": "Kardex histórico inmutable de movimientos de inventario.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "movementCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "movementDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lotId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lotCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "type": "string", "enum": ["entrada_produccion", "salida_venta", "salida_reserva", "ajuste_positivo", "ajuste_negativo", "devolucion", "merma", "producto_danado", "anulacion"] },
+        "quantity": { "type": "number" },
+        "stockBefore": { "type": "number" },
+        "stockAfter": { "type": "number" },
+        "committedBefore": { "type": "number" },
+        "committedAfter": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "referenceType": { "type": "string", "enum": ["produccion", "venta", "reserva", "ajuste", "sistema"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceCode": { "type": "string", "maxLength": 64 },
+        "responsibleUser": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "observations": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "movementCode", "movementDate", "productId", "productName", "lotId", "lotCode", "type", "quantity", "stockBefore", "stockAfter", "committedBefore", "committedAfter", "reason", "referenceType", "referenceId", "referenceCode", "responsibleUser", "observations", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Registro de clientes con información de contacto aislada por propietario.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dniCe": { "type": "string", "maxLength": 30 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "whatsapp": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 250 },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "preferences": { "type": "string", "maxLength": 250 },
+        "observations": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["activo", "inactivo"] },
+        "loyaltyPoints": { "type": "number" },
+        "registeredDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "customerCode", "fullName", "dniCe", "phone", "whatsapp", "email", "address", "birthDate", "preferences", "observations", "status", "loyaltyPoints", "registeredDate", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Registro comercial de ventas directas con descuento automático de stock.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "saleNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "saleDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "saleDateTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isOccasional": { "type": "boolean" },
+        "isNationalShipping": { "type": "boolean" },
+        "shippingDepartment": { "type": "string", "maxLength": 60 },
+        "shippingProvince": { "type": "string", "maxLength": 60 },
+        "shippingDistrict": { "type": "string", "maxLength": 60 },
+        "shippingAddress": { "type": "string", "maxLength": 250 },
+        "transportAgency": { "type": "string", "maxLength": 80 },
+        "shippingTracking": { "type": "string", "maxLength": 60 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discountTotal": { "type": "number" },
+        "total": { "type": "number" },
+        "estimatedCostTotal": { "type": "number" },
+        "hasCompleteCost": { "type": "boolean" },
+        "paidAmount": { "type": "number" },
+        "pendingDebt": { "type": "number" },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "paymentStatus": { "type": "string", "enum": ["pagado", "parcial", "pendiente"] },
+        "status": { "type": "string", "enum": ["confirmada", "anulada"] },
+        "observations": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "saleNumber", "saleDate", "saleDateTime", "customerId", "customerName", "isOccasional", "isNationalShipping", "shippingDepartment", "shippingProvince", "shippingDistrict", "shippingAddress", "transportAgency", "shippingTracking", "items", "subtotal", "discountTotal", "total", "estimatedCostTotal", "hasCompleteCost", "paidAmount", "pendingDebt", "paymentMethod", "paymentStatus", "status", "observations", "createdAt", "updatedAt"]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Reservas y pedidos anticipados con control de stock comprometido, adelantos y entregas.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reservationNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "isNationalShipping": { "type": "boolean" },
+        "shippingDepartment": { "type": "string", "maxLength": 60 },
+        "shippingProvince": { "type": "string", "maxLength": 60 },
+        "shippingDistrict": { "type": "string", "maxLength": 60 },
+        "shippingAddress": { "type": "string", "maxLength": 250 },
+        "transportAgency": { "type": "string", "maxLength": 80 },
+        "shippingTracking": { "type": "string", "maxLength": 60 },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "advancePaid": { "type": "number" },
+        "balancePending": { "type": "number" },
+        "expectedDeliveryDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "expectedDeliveryTime": { "type": "string", "maxLength": 10 },
+        "actualDeliveryDate": { "type": "string", "maxLength": 10 },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "paymentStatus": { "type": "string", "enum": ["pendiente", "parcial", "pagada"] },
+        "deliveryStatus": { "type": "string", "enum": ["pendiente", "confirmada", "lista", "entrega_parcial", "entregada", "cancelada"] },
+        "stockCommitted": { "type": "boolean" },
+        "payments": { "type": "array" },
+        "observations": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "reservationNumber", "createdDate", "customerId", "customerName", "customerPhone", "isNationalShipping", "shippingDepartment", "shippingProvince", "shippingDistrict", "shippingAddress", "transportAgency", "shippingTracking", "items", "total", "advancePaid", "balancePending", "expectedDeliveryDate", "expectedDeliveryTime", "actualDeliveryDate", "paymentMethod", "paymentStatus", "deliveryStatus", "stockCommitted", "payments", "observations", "createdAt", "updatedAt"]
+    },
+    "ProductionPlan": {
+      "title": "ProductionPlan",
+      "description": "Plan de producción generado a partir de predicción de demanda y reservas confirmadas.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "estimatedDemand": { "type": "number" },
+        "confirmedReservations": { "type": "number" },
+        "projectedAvailableStock": { "type": "number" },
+        "safetyStock": { "type": "number" },
+        "recommendedQty": { "type": "number" },
+        "plannedQty": { "type": "number" },
+        "confidenceLevel": { "type": "string", "enum": ["alta", "media", "baja"] },
+        "status": { "type": "string", "enum": ["borrador", "aprobado", "completado", "cancelado"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "planCode", "targetDate", "productId", "productName", "estimatedDemand", "confirmedReservations", "projectedAvailableStock", "safetyStock", "recommendedQty", "plannedQty", "confidenceLevel", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Bitácora inmutable de operaciones críticas del sistema.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "module": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "referenceCode": { "type": "string", "maxLength": 64 },
+        "userEmail": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "module", "action", "description", "referenceCode", "userEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Metadato único del espacio compartido y su administrador inicial."
+    },
+    "/workspaceMembers/{memberEmail}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Lista de acceso y roles asignados por correo de Google."
+    },
+    "/businessSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/BusinessSettings" },
+      "description": "Configuración general del negocio por propietario."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo de productos de panetones."
+    },
+    "/priceHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/PriceHistory" },
+      "description": "Historial de cambios de precio y costo."
+    },
+    "/specialPrices/{specialPriceId}": {
+      "schema": { "$ref": "#/entities/SpecialPrice" },
+      "description": "Precios especiales asignados por cliente y producto."
+    },
+    "/lots/{lotId}": {
+      "schema": { "$ref": "#/entities/Lot" },
+      "description": "Lotes de inventario con stock físico, comprometido y disponible."
+    },
+    "/productions/{productionId}": {
+      "schema": { "$ref": "#/entities/Production" },
+      "description": "Registros de producción de panetones."
+    },
+    "/inventoryMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/InventoryMovement" },
+      "description": "Kardex histórico inmutable de movimientos de inventario."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Base de datos de clientes y datos de contacto."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Ventas directas registradas."
+    },
+    "/reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Reservas y pedidos anticipados."
+    },
+    "/productionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/ProductionPlan" },
+      "description": "Planes de producción recomendados y aprobados."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Registro inmutable de operaciones del sistema."
+    }
+  }
+}

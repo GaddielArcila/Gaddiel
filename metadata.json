@@ -1,0 +1,6 @@
+{
+  "name": "PanetónERP — Gestión Integral de Panetones",
+  "description": "Sistema ERP empresarial para control de producción, inventario por lotes, ventas, reservas anticipadas, clientes, costos, rentabilidad y predicción de demanda de panetones.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

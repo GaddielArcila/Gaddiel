@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { WORKSPACE_ID } from '../services/erpService';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { subscribeLocalDataChanged } from '../lib/apiClient';
+import { fetchErpState } from '../services/erpService';
 import type {
   AuditLog,
   BusinessSettings,
@@ -40,6 +39,25 @@ export interface ErpDataState {
   refresh: () => void;
 }
 
+function hydrateTimestamp(raw: unknown): ErpTimestamp | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const millis = Number((raw as { millis?: unknown }).millis);
+  if (!Number.isFinite(millis) || millis <= 0) return undefined;
+  return {
+    millis,
+    toMillis: () => millis,
+    toDate: () => new Date(millis),
+  };
+}
+
+function hydrateRecord<T extends { createdAt?: unknown; updatedAt?: unknown }>(record: T): T {
+  return {
+    ...record,
+    createdAt: hydrateTimestamp(record.createdAt),
+    updatedAt: hydrateTimestamp(record.updatedAt),
+  };
+}
+
 function getCreatedMillis(item: { createdAt?: ErpTimestamp }): number {
   if (!item.createdAt) return 0;
   try {
@@ -55,11 +73,10 @@ function getCreatedMillis(item: { createdAt?: ErpTimestamp }): number {
   return 0;
 }
 
-function sortByCreatedDesc<T extends { createdAt?: ErpTimestamp }>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => getCreatedMillis(b) - getCreatedMillis(a));
-}
-
-export function useErpData(user: ErpUser | null): ErpDataState {
+export function useErpData(
+  user: ErpUser | null,
+  onUnauthorized?: () => void
+): ErpDataState {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<BusinessSettings | null>(null);
@@ -75,14 +92,59 @@ export function useErpData(user: ErpUser | null): ErpDataState {
   const [productionPlans, setProductionPlans] = useState<ProductionPlan[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMember[]>([]);
-  const [tick, setTick] = useState(0);
+
+  const lastRevisionRef = useRef<number>(0);
+  const hasLoadedOnceRef = useRef<boolean>(false);
+
+  const loadState = useCallback(
+    async (showInitialSpinner = false) => {
+      if (!user) return;
+      if (showInitialSpinner && !hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
+      try {
+        const data = await fetchErpState();
+        lastRevisionRef.current = data.revision;
+        setSettings(data.settings ? hydrateRecord(data.settings) : null);
+        setProducts(data.products.map(hydrateRecord));
+        setPriceHistory(data.priceHistory.map(hydrateRecord));
+        setSpecialPrices(data.specialPrices.map(hydrateRecord));
+        setLots(data.lots.map(hydrateRecord));
+        setProductions(data.productions.map(hydrateRecord));
+        setMovements(data.movements.map(hydrateRecord));
+        setCustomers(data.customers.map(hydrateRecord));
+        setSales(data.sales.map(hydrateRecord));
+        setReservations(data.reservations.map(hydrateRecord));
+        setProductionPlans(data.productionPlans.map(hydrateRecord));
+        setAuditLogs(data.auditLogs.map(hydrateRecord));
+        setWorkspaceMembers(data.workspaceMembers.map(hydrateRecord));
+        setError(null);
+        hasLoadedOnceRef.current = true;
+      } catch (err) {
+        const statusCode =
+          err && typeof err === 'object' && 'statusCode' in err
+            ? Number((err as { statusCode?: number }).statusCode)
+            : 0;
+        if (statusCode === 401 && onUnauthorized) {
+          onUnauthorized();
+          return;
+        }
+        setError(err instanceof Error ? err.message : 'Error al sincronizar los datos JSON.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user, onUnauthorized]
+  );
 
   const refresh = useCallback(() => {
-    setTick((t) => t + 1);
-  }, []);
+    void loadState(false);
+  }, [loadState]);
 
   useEffect(() => {
     if (!user) {
+      hasLoadedOnceRef.current = false;
+      lastRevisionRef.current = 0;
       setLoading(false);
       setError(null);
       setSettings(null);
@@ -101,195 +163,43 @@ export function useErpData(user: ErpUser | null): ErpDataState {
       return;
     }
 
-    setLoading(true);
-    setError(null);
-    const ownerId = WORKSPACE_ID;
-    const canReadCustomers = user.role === 'administrador' || user.role === 'caja';
-    const isAdmin = user.role === 'administrador';
+    void loadState(true);
 
-    let pendingCollections = 13;
-    const loadedFlags = new Set<string>();
-    const markLoaded = (name: string) => {
-      if (!loadedFlags.has(name)) {
-        loadedFlags.add(name);
-        pendingCollections -= 1;
-        if (pendingCollections <= 0) {
-          setLoading(false);
+    const unsubLocal = subscribeLocalDataChanged(() => {
+      void loadState(false);
+    });
+
+    let eventSource: EventSource | null = null;
+    try {
+      eventSource = new EventSource('/api/erp/events', { withCredentials: true });
+      eventSource.addEventListener('update', (ev) => {
+        try {
+          const parsed = JSON.parse((ev as MessageEvent).data) as { revision?: number };
+          if (
+            typeof parsed.revision === 'number' &&
+            parsed.revision > lastRevisionRef.current
+          ) {
+            void loadState(false);
+          }
+        } catch {
+          void loadState(false);
         }
-      }
-    };
-
-    const onListenerError = (colName: string) => (err: unknown) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, colName);
-      } catch (wrapped) {
-        setError(wrapped instanceof Error ? wrapped.message : `Error al sincronizar ${colName}.`);
-        setLoading(false);
-      }
-    };
-
-    const unsubscribers: Array<() => void> = [
-      onSnapshot(
-        query(collection(db, 'businessSettings'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          const docSnap = snap.docs[0];
-          setSettings(
-            docSnap ? ({ id: docSnap.id, ...docSnap.data() } as BusinessSettings) : null
-          );
-          markLoaded('businessSettings');
-        },
-        onListenerError('businessSettings')
-      ),
-      onSnapshot(
-        query(collection(db, 'products'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setProducts(
-            sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Product))
-          );
-          markLoaded('products');
-        },
-        onListenerError('products')
-      ),
-      onSnapshot(
-        query(collection(db, 'priceHistory'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setPriceHistory(
-            sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as PriceHistory))
-          );
-          markLoaded('priceHistory');
-        },
-        onListenerError('priceHistory')
-      ),
-      onSnapshot(
-        query(collection(db, 'specialPrices'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setSpecialPrices(
-            sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as SpecialPrice))
-          );
-          markLoaded('specialPrices');
-        },
-        onListenerError('specialPrices')
-      ),
-      onSnapshot(
-        query(collection(db, 'lots'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setLots(sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Lot)));
-          markLoaded('lots');
-        },
-        onListenerError('lots')
-      ),
-      onSnapshot(
-        query(collection(db, 'productions'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setProductions(
-            sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Production))
-          );
-          markLoaded('productions');
-        },
-        onListenerError('productions')
-      ),
-      onSnapshot(
-        query(collection(db, 'inventoryMovements'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setMovements(
-            sortByCreatedDesc(
-              snap.docs.map((d) => ({ id: d.id, ...d.data() }) as InventoryMovement)
-            )
-          );
-          markLoaded('inventoryMovements');
-        },
-        onListenerError('inventoryMovements')
-      ),
-      onSnapshot(
-        query(collection(db, 'sales'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setSales(sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Sale)));
-          markLoaded('sales');
-        },
-        onListenerError('sales')
-      ),
-      onSnapshot(
-        query(collection(db, 'reservations'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setReservations(
-            sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Reservation))
-          );
-          markLoaded('reservations');
-        },
-        onListenerError('reservations')
-      ),
-      onSnapshot(
-        query(collection(db, 'productionPlans'), where('ownerId', '==', ownerId)),
-        (snap) => {
-          setProductionPlans(
-            sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as ProductionPlan))
-          );
-          markLoaded('productionPlans');
-        },
-        onListenerError('productionPlans')
-      ),
-    ];
-
-    if (canReadCustomers) {
-      unsubscribers.push(
-        onSnapshot(
-          query(collection(db, 'customers'), where('ownerId', '==', ownerId)),
-          (snap) => {
-            setCustomers(
-              sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Customer))
-            );
-            markLoaded('customers');
-          },
-          onListenerError('customers')
-        )
-      );
-    } else {
-      setCustomers([]);
-      markLoaded('customers');
-    }
-
-    if (isAdmin) {
-      unsubscribers.push(
-        onSnapshot(
-          query(collection(db, 'auditLogs'), where('ownerId', '==', ownerId)),
-          (snap) => {
-            setAuditLogs(
-              sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as AuditLog))
-            );
-            markLoaded('auditLogs');
-          },
-          onListenerError('auditLogs')
-        ),
-        onSnapshot(
-          query(collection(db, 'workspaceMembers'), where('ownerId', '==', ownerId)),
-          (snap) => {
-            setWorkspaceMembers(
-              sortByCreatedDesc(
-                snap.docs.map((d) => ({ id: d.id, ...d.data() }) as WorkspaceMember)
-              )
-            );
-            markLoaded('workspaceMembers');
-          },
-          onListenerError('workspaceMembers')
-        )
-      );
-    } else {
-      setAuditLogs([]);
-      setWorkspaceMembers([]);
-      markLoaded('auditLogs');
-      markLoaded('workspaceMembers');
+      });
+    } catch {
+      // Fallback silencioso si EventSource no está disponible
     }
 
     return () => {
-      unsubscribers.forEach((unsub) => unsub());
+      unsubLocal();
+      eventSource?.close();
     };
-  }, [user, tick]);
+  }, [user, loadState]);
 
   const mappedErpUsers: ErpUser[] =
     workspaceMembers.length > 0
       ? workspaceMembers.map((m) => ({
           id: m.id,
-          username: m.displayName || m.email.split('@')[0],
+          username: m.username || m.displayName || m.email.split('@')[0],
           email: m.email,
           displayName: m.displayName,
           role: m.role,

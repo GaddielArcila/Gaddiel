@@ -87,6 +87,22 @@ export function formatDisplayDate(dateStr: string): string {
   return `${d}/${m}/${y}`;
 }
 
+export function formatDisplayTime12h(timeStr: string): string {
+  const clean = (timeStr || '').trim();
+  if (!clean) return '';
+  if (/(am|pm|a\.?\s*m\.?|p\.?\s*m\.?)/i.test(clean)) {
+    return clean;
+  }
+  const match = clean.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!match) return clean;
+  const h24 = Number(match[1]);
+  const mins = match[2];
+  if (Number.isNaN(h24) || h24 < 0 || h24 > 23) return clean;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${mins} ${period}`;
+}
+
 export function addDays(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
@@ -134,10 +150,9 @@ export function generateSequentialCode(prefix: string, existingCount: number): s
   return `${prefix}-${num}`;
 }
 
-export function generateLotCode(dateStr: string, existingTodayCount: number): string {
-  const compact = dateStr.replace(/-/g, '');
-  const seq = String(existingTodayCount + 1).padStart(3, '0');
-  return `LOT-${compact}-${seq}`;
+export function generateLotCode(dateStr: string, _existingTodayCount = 0): string {
+  const formatted = dateStr.trim().replace(/-/g, '.');
+  return `LOT-${formatted}`;
 }
 
 export type DashboardPeriodKey =

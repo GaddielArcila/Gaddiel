@@ -1,18 +1,21 @@
 import React from 'react';
-import { AlertTriangle, Boxes, History, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, Boxes, History, SlidersHorizontal, Ticket, X } from 'lucide-react';
 import { adjustInventoryLot } from '../services/erpService';
-import type {
-  CurrencyCode,
-  ErpRole,
-  InventoryMovement,
-  Lot,
-  MovementType,
-  NavModule,
-  Product,
-  Reservation,
+import {
+  isProductionRole,
+  type CurrencyCode,
+  type ErpRole,
+  type InventoryMovement,
+  type Lot,
+  type MovementType,
+  type NavModule,
+  type Product,
+  type Production,
+  type Reservation,
 } from '../types/erp';
-import { formatCurrency, formatDisplayDate } from '../utils/formatters';
+import { formatCurrency, formatDisplayDate, addDays } from '../utils/formatters';
 import { EmptyState, Pagination, SearchInput, StatusText } from './ui/DataTableControls';
+import { LotTicketsModal, type LotTicketData } from './LotTicketsModal';
 
 const MOVEMENT_LABELS: Record<MovementType, string> = {
   entrada_produccion: 'Entrada por producción',
@@ -30,10 +33,13 @@ export function InventoryView({
   ownerId,
   userEmail,
   userRole = 'administrador',
+  businessName = 'Mi Panadería',
+  lotExpirationDays = 20,
   timezone,
   currency,
   products,
   lots,
+  productions = [],
   movements,
   reservations,
   onNavigate,
@@ -41,16 +47,20 @@ export function InventoryView({
   ownerId: string;
   userEmail: string;
   userRole?: ErpRole;
+  businessName?: string;
+  lotExpirationDays?: number;
   timezone: string;
   currency: CurrencyCode;
   products: Product[];
   lots: Lot[];
+  productions?: Production[];
   movements: InventoryMovement[];
   reservations: Reservation[];
   onNavigate: (m: NavModule) => void;
 }) {
-  const canAdjustInventory = userRole === 'administrador' || userRole === 'panadero';
+  const canAdjustInventory = userRole === 'administrador' || isProductionRole(userRole);
   const [tab, setTab] = React.useState<'lotes' | 'resumen' | 'kardex'>('lotes');
+  const [ticketTarget, setTicketTarget] = React.useState<LotTicketData | null>(null);
   const [search, setSearch] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('all');
   const [movTypeFilter, setMovTypeFilter] = React.useState('all');
@@ -329,10 +339,10 @@ export function InventoryView({
                       <th className="px-4 py-3 font-medium">Lote</th>
                       <th className="px-4 py-3 font-medium">Producto</th>
                       <th className="px-4 py-3 font-medium">F. Prod.</th>
+                      <th className="px-4 py-3 font-medium">F. Venc.</th>
                       <th className="px-4 py-3 font-medium text-right">Físico</th>
                       <th className="px-4 py-3 font-medium text-right">Comprometido</th>
                       <th className="px-4 py-3 font-medium text-right">Disponible</th>
-                      <th className="px-4 py-3 font-medium text-right">Costo Unit.</th>
                       <th className="px-4 py-3 font-medium">Ubicación</th>
                       <th className="px-4 py-3 font-medium">Estado</th>
                       <th className="px-4 py-3 font-medium text-right">Acciones</th>
@@ -355,6 +365,9 @@ export function InventoryView({
                           <td className="px-4 py-3 font-mono text-xs text-slate-600">
                             {formatDisplayDate(l.productionDate)}
                           </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-700 font-semibold">
+                            {formatDisplayDate(addDays(l.productionDate, lotExpirationDays))}
+                          </td>
                           <td className="px-4 py-3 text-right font-mono tabular-nums font-medium">
                             {l.physicalStock}
                           </td>
@@ -363,9 +376,6 @@ export function InventoryView({
                           </td>
                           <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-slate-900">
                             {l.availableStock}
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
-                            {l.unitCost > 0 ? formatCurrency(l.unitCost, currency) : '—'}
                           </td>
                           <td className="px-4 py-3 text-xs text-slate-600">{l.location}</td>
                           <td className="px-4 py-3">
@@ -392,13 +402,42 @@ export function InventoryView({
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             {l.status !== 'anulado' && (
-                              <button
-                                type="button"
-                                onClick={() => openAdjustModal(l)}
-                                className="text-xs text-slate-700 hover:text-slate-900 underline"
-                              >
-                                Ajustar
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const prod = productions.find((p) => p.lotId === l.id);
+                                    const entryMov = movements.find(
+                                      (m) => m.lotId === l.id && m.type === 'entrada_produccion'
+                                    );
+                                    const qtyProduced =
+                                      prod?.quantityProduced ?? entryMov?.quantity ?? l.physicalStock;
+                                    const prodMeta = productsById.get(l.productId);
+                                    setTicketTarget({
+                                      lotCode: l.lotCode,
+                                      productName: l.productName,
+                                      variant: l.variant,
+                                      weightGrams: prod?.weightGrams ?? prodMeta?.weightGrams,
+                                      productionDate: l.productionDate,
+                                      quantityProduced: Math.max(1, qtyProduced),
+                                      location: l.location,
+                                      responsible: prod?.responsible,
+                                    });
+                                  }}
+                                  className="p-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors inline-flex items-center"
+                                  title="Generar tickets de lote (3.5 × 2 cm)"
+                                  aria-label={`Generar tickets para lote ${l.lotCode}`}
+                                >
+                                  <Ticket className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openAdjustModal(l)}
+                                  className="text-xs text-slate-700 hover:text-slate-900 underline"
+                                >
+                                  Ajustar
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -724,6 +763,12 @@ export function InventoryView({
           </div>
         </div>
       )}
+      <LotTicketsModal
+        data={ticketTarget}
+        businessName={businessName}
+        lotExpirationDays={lotExpirationDays}
+        onClose={() => setTicketTarget(null)}
+      />
     </div>
   );
 }

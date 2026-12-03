@@ -1,5 +1,5 @@
 import { LogOut, Menu, Plus } from 'lucide-react';
-import { ROLE_LABELS, type ErpRole, type NavModule } from '../types/erp';
+import { isProductionRole, ROLE_LABELS, type ErpRole, type NavModule } from '../types/erp';
 import { formatDisplayDate } from '../utils/formatters';
 
 const MODULE_TITLES: Record<NavModule, string> = {
@@ -37,7 +37,7 @@ export function TopBar({
   onSignOut: () => void;
 }) {
   const canSell = userRole === 'administrador' || userRole === 'caja';
-  const canProduce = userRole === 'administrador' || userRole === 'panadero';
+  const canProduce = userRole === 'administrador' || isProductionRole(userRole);
 
   return (
     <header className="h-16 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0">

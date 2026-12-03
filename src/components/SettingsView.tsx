@@ -10,12 +10,13 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  createWorkspaceMemberWithCredentials,
   deleteWorkspaceMember,
+  extractDisplayUsername,
   resetWorkspaceValues,
   toggleWorkspaceMemberActive,
   updateBusinessSettings,
   updateWorkspaceMemberRole,
-  upsertWorkspaceMember,
 } from '../services/erpService';
 import {
   ROLE_LABELS,
@@ -49,6 +50,9 @@ export function SettingsView({
   const [safetyStockDefault, setSafetyStockDefault] = React.useState(
     settings?.safetyStockDefault ?? 15
   );
+  const [lotExpirationDays, setLotExpirationDays] = React.useState(
+    settings?.lotExpirationDays ?? 20
+  );
   const [paymentMethodsText, setPaymentMethodsText] = React.useState(
     (
       settings?.paymentMethods || ['Efectivo', 'Yape', 'Plin', 'Transferencia', 'Tarjeta', 'Otro']
@@ -67,10 +71,11 @@ export function SettingsView({
   const [savedMsg, setSavedMsg] = React.useState<string | null>(null);
   const [settingsError, setSettingsError] = React.useState<string | null>(null);
 
-  // Gestión de usuarios y roles
-  const [memberEmail, setMemberEmail] = React.useState('');
+  // Gestión de usuarios y roles (usuario + contraseña)
+  const [newUsername, setNewUsername] = React.useState('');
   const [memberName, setMemberName] = React.useState('');
   const [memberRole, setMemberRole] = React.useState<ErpRole>('caja');
+  const [memberPassword, setMemberPassword] = React.useState('');
   const [memberSaving, setMemberSaving] = React.useState(false);
   const [memberMsg, setMemberMsg] = React.useState<string | null>(null);
   const [memberError, setMemberError] = React.useState<string | null>(null);
@@ -89,6 +94,7 @@ export function SettingsView({
       setCurrency(settings.currency);
       setTimezone(settings.timezone);
       setSafetyStockDefault(settings.safetyStockDefault);
+      setLotExpirationDays(settings.lotExpirationDays ?? 20);
       setPaymentMethodsText(settings.paymentMethods.join(', '));
       setFrequentMinPurchases(settings.segmentationConfig.frequentMinPurchases);
       setVipMinSpent(settings.segmentationConfig.vipMinSpent);
@@ -111,6 +117,7 @@ export function SettingsView({
         currency,
         timezone,
         safetyStockDefault,
+        lotExpirationDays: Math.max(1, Math.round(Number(lotExpirationDays) || 20)),
         paymentMethods: methods,
         segmentationConfig: {
           frequentMinPurchases,
@@ -126,23 +133,27 @@ export function SettingsView({
     }
   };
 
-  const handleAddOrUpdateMember = async (e: React.FormEvent) => {
+  const handleCreateMember = async (e: React.FormEvent) => {
     e.preventDefault();
     setMemberSaving(true);
     setMemberMsg(null);
     setMemberError(null);
     try {
-      await upsertWorkspaceMember(userEmail, {
-        email: memberEmail,
+      await createWorkspaceMemberWithCredentials(userEmail, {
+        username: newUsername,
         displayName: memberName,
         role: memberRole,
+        password: memberPassword,
       });
-      setMemberMsg(`Acceso configurado para ${memberEmail.trim().toLowerCase()} (${ROLE_LABELS[memberRole]}).`);
-      setMemberEmail('');
+      setMemberMsg(
+        `Usuario "${extractDisplayUsername(newUsername)}" creado con rol ${ROLE_LABELS[memberRole]}. Ya puede iniciar sesión con su usuario y contraseña.`
+      );
+      setNewUsername('');
       setMemberName('');
+      setMemberPassword('');
       setMemberRole('caja');
     } catch (err) {
-      setMemberError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.');
+      setMemberError(err instanceof Error ? err.message : 'No se pudo crear el usuario.');
     } finally {
       setMemberSaving(false);
     }
@@ -153,7 +164,9 @@ export function SettingsView({
     setMemberError(null);
     try {
       await updateWorkspaceMemberRole(userEmail, member, nextRole);
-      setMemberMsg(`Rol de ${member.email} actualizado a ${ROLE_LABELS[nextRole]}.`);
+      setMemberMsg(
+        `Rol de ${member.username || extractDisplayUsername(member.email)} actualizado a ${ROLE_LABELS[nextRole]}.`
+      );
     } catch (err) {
       setMemberError(err instanceof Error ? err.message : 'No se pudo actualizar el rol.');
     }
@@ -165,7 +178,9 @@ export function SettingsView({
     try {
       await toggleWorkspaceMemberActive(userEmail, member, !member.active);
       setMemberMsg(
-        `Usuario ${member.email} ${!member.active ? 'reactivado' : 'suspendido'} correctamente.`
+        `Usuario ${member.username || extractDisplayUsername(member.email)} ${
+          !member.active ? 'reactivado' : 'suspendido'
+        } correctamente.`
       );
     } catch (err) {
       setMemberError(err instanceof Error ? err.message : 'No se pudo actualizar el estado.');
@@ -178,7 +193,9 @@ export function SettingsView({
     try {
       await deleteWorkspaceMember(userEmail, member);
       setConfirmDeleteEmail(null);
-      setMemberMsg(`Acceso revocado para ${member.email}.`);
+      setMemberMsg(
+        `Acceso revocado para ${member.username || extractDisplayUsername(member.email)}.`
+      );
     } catch (err) {
       setMemberError(err instanceof Error ? err.message : 'No se pudo revocar el acceso.');
     }
@@ -192,12 +209,12 @@ export function SettingsView({
     try {
       const count = await resetWorkspaceValues(ownerId, userEmail);
       setResetSuccess(
-        `Base de datos restaurada correctamente (${count} registros operativos eliminados).`
+        `Archivos de datos restaurados correctamente (${count} registros operativos eliminados).`
       );
       setResetModalOpen(false);
       setResetConfirmText('');
     } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Error al restaurar la base de datos.');
+      setResetError(err instanceof Error ? err.message : 'Error al restaurar los datos.');
     } finally {
       setResetting(false);
     }
@@ -205,8 +222,12 @@ export function SettingsView({
 
   const normalizedCurrentEmail = userEmail.trim().toLowerCase();
   const currentAccount =
-    erpUsers.find((u) => u.email.toLowerCase() === normalizedCurrentEmail || u.id === currentUserId) ||
-    erpUsers[0];
+    erpUsers.find(
+      (u) =>
+        u.email.toLowerCase() === normalizedCurrentEmail ||
+        u.username.toLowerCase() === normalizedCurrentEmail ||
+        u.id === currentUserId
+    ) || erpUsers[0];
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -216,7 +237,7 @@ export function SettingsView({
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-slate-700" />
             <h2 className="text-base font-semibold text-slate-900">
-              Usuarios del Equipo y Roles Compartidos
+              Usuarios del Sistema (Caja y Producción)
             </h2>
           </div>
           <span className="text-xs text-slate-500">
@@ -228,11 +249,11 @@ export function SettingsView({
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
             <span className="font-semibold text-slate-900 block">Administrador</span>
             <span className="text-slate-600">
-              Control total, costos, reportes, auditoría y gestión de usuarios.
+              Control total, costos, reportes, auditoría y creación de usuarios.
             </span>
           </div>
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-            <span className="font-semibold text-slate-900 block">Panadero</span>
+            <span className="font-semibold text-slate-900 block">Producción</span>
             <span className="text-slate-600">
               Producción, inventario/lotes, catálogo de productos y planificación.
             </span>
@@ -253,22 +274,22 @@ export function SettingsView({
         )}
 
         {memberError && (
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed">
             {memberError}
           </div>
         )}
 
-        <form onSubmit={handleAddOrUpdateMember} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-          <div className="sm:col-span-5">
+        <form onSubmit={handleCreateMember} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div className="sm:col-span-3">
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Correo de Google del usuario *
+              Usuario *
             </label>
             <input
-              type="email"
+              type="text"
               required
-              value={memberEmail}
-              onChange={(e) => setMemberEmail(e.target.value)}
-              placeholder="ejemplo@gmail.com"
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+              placeholder="Ej. caja1"
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
             />
           </div>
@@ -280,7 +301,7 @@ export function SettingsView({
               type="text"
               value={memberName}
               onChange={(e) => setMemberName(e.target.value)}
-              placeholder="Ej. Caja Turno 1"
+              placeholder="Ej. Caja Principal"
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
             />
           </div>
@@ -292,9 +313,23 @@ export function SettingsView({
               className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white"
             >
               <option value="caja">Caja</option>
-              <option value="panadero">Panadero</option>
+              <option value="produccion">Producción</option>
               <option value="administrador">Administrador</option>
             </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Contraseña *
+            </label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={memberPassword}
+              onChange={(e) => setMemberPassword(e.target.value)}
+              placeholder="Mín. 6 car."
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+            />
           </div>
           <div className="sm:col-span-2">
             <button
@@ -303,7 +338,7 @@ export function SettingsView({
               className="w-full px-3 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              {memberSaving ? 'Guardando...' : 'Autorizar'}
+              {memberSaving ? 'Creando...' : 'Crear usuario'}
             </button>
           </div>
         </form>
@@ -313,7 +348,7 @@ export function SettingsView({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="py-2.5 px-3 font-medium">Usuario / Correo</th>
+                  <th className="py-2.5 px-3 font-medium">Usuario / Nombre</th>
                   <th className="py-2.5 px-3 font-medium">Rol</th>
                   <th className="py-2.5 px-3 font-medium">Estado</th>
                   <th className="py-2.5 px-3 font-medium text-right">Acciones</th>
@@ -328,25 +363,31 @@ export function SettingsView({
                   </tr>
                 ) : (
                   workspaceMembers.map((m) => {
-                    const isSelf = m.email.toLowerCase() === normalizedCurrentEmail;
+                    const displayHandle = m.username || extractDisplayUsername(m.email);
+                    const isSelf =
+                      m.email.toLowerCase() === normalizedCurrentEmail ||
+                      displayHandle.toLowerCase() === normalizedCurrentEmail;
                     const confirmingDelete = confirmDeleteEmail === m.email;
+                    const selectRoleValue: ErpRole =
+                      m.role === 'panadero' ? 'produccion' : m.role;
+
                     return (
                       <tr key={m.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3">
                           <div className="font-medium text-slate-900">
                             {m.displayName} {isSelf && <span className="text-amber-700">(Tú)</span>}
                           </div>
-                          <div className="text-slate-500 font-mono text-[11px]">{m.email}</div>
+                          <div className="text-slate-500 font-mono text-[11px]">{displayHandle}</div>
                         </td>
                         <td className="py-2.5 px-3">
                           <select
                             disabled={isSelf}
-                            value={m.role}
+                            value={selectRoleValue}
                             onChange={(e) => void handleRoleChange(m, e.target.value as ErpRole)}
                             className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-500"
                           >
                             <option value="administrador">Administrador</option>
-                            <option value="panadero">Panadero</option>
+                            <option value="produccion">Producción</option>
                             <option value="caja">Caja</option>
                           </select>
                         </td>
@@ -501,6 +542,23 @@ export function SettingsView({
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
             />
           </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Vencimiento de lote (días)
+            </label>
+            <input
+              type="number"
+              min="1"
+              max="3650"
+              value={lotExpirationDays}
+              onChange={(e) => setLotExpirationDays(Number(e.target.value))}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Calcula la fecha de vencimiento (FV) en los tickets de lote desde la fecha de producción.
+            </p>
+          </div>
         </div>
 
         <div className="border-t border-slate-200 pt-4 space-y-3">
@@ -557,36 +615,37 @@ export function SettingsView({
         <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
           <ShieldCheck className="w-4 h-4 text-emerald-600" />
           <h2 className="text-base font-semibold text-slate-900">
-            Sesión y Almacenamiento en la Nube
+            Sesión y Almacenamiento Seguro en Archivos JSON
           </h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
           <div>
             <span className="text-slate-500 block">Cuenta autenticada</span>
             <span className="font-medium text-slate-900">
-              {currentAccount?.displayName || 'Administrador'} ({currentAccount?.email || userEmail})
+              {currentAccount?.displayName || 'Administrador'} (
+              {extractDisplayUsername(currentAccount?.email || userEmail)})
             </span>
           </div>
           <div>
-            <span className="text-slate-500 block">Persistencia de sesión</span>
+            <span className="text-slate-500 block">Persistencia y respaldo</span>
             <span className="font-medium text-emerald-700">
-              Activa al recargar hasta cerrar sesión manualmente
+              Sesión activa al recargar · Archivos JSON con respaldo automático e integridad SHA-256
             </span>
           </div>
         </div>
       </div>
 
-      {/* Restaurar valores de la BD */}
+      {/* Restaurar valores de los archivos de datos */}
       <div className="bg-white border border-rose-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1 max-w-xl">
           <div className="flex items-center gap-2 text-rose-700">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <h3 className="text-sm font-semibold">Restaurar valores de la base de datos</h3>
+            <h3 className="text-sm font-semibold">Restaurar archivos de datos operativos</h3>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
             Elimina todos los productos, lotes, producciones, movimientos de inventario, clientes,
             ventas, reservas y planes de producción, y restaura los parámetros iniciales (PEN,
-            America/Lima). El registro histórico en Auditoría se conserva.
+            America/Lima). Los usuarios y el registro histórico en Auditoría se conservan.
           </p>
           {resetSuccess && (
             <p className="text-xs font-medium text-emerald-700 pt-1">{resetSuccess}</p>
@@ -604,16 +663,16 @@ export function SettingsView({
           className="px-4 py-2 text-xs font-medium bg-rose-600 text-white rounded-lg hover:bg-rose-700 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restaurar valores de BD
+          Restaurar datos
         </button>
       </div>
 
-      {/* Modal confirmar reinicio BD */}
+      {/* Modal confirmar reinicio */}
       {resetModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-lg">
             <h3 className="text-base font-semibold text-slate-900">
-              Confirmar restauración de base de datos
+              Confirmar restauración de datos
             </h3>
             <p className="text-sm text-slate-600 leading-relaxed">
               Esta acción vaciará los datos operativos actuales y restaurará la configuración inicial.

@@ -2,13 +2,27 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { createErpRouter } from './server/erpRoutes';
+import { initializeJsonStore } from './server/jsonStore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
+  await initializeJsonStore();
+
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
+
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '2mb' }));
+
+  app.use(['/data', '/server'], (_req, res) => {
+    res.status(404).end();
+  });
+
+  app.use('/api', createErpRouter());
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

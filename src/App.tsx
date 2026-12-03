@@ -1,6 +1,4 @@
 import React from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { LogOut, RefreshCw, ShieldAlert } from 'lucide-react';
 import { AuditView } from './components/AuditView';
 import { AuthScreen } from './components/AuthScreen';
 import { CostsProfitabilityView } from './components/CostsProfitabilityView';
@@ -19,11 +17,10 @@ import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { useErpData } from './hooks/useErpData';
-import { auth } from './lib/firebase';
 import {
-  ensureBusinessSettings,
-  migrateLegacyUidDataIfNeeded,
-  resolveUserWorkspaceMembership,
+  extractDisplayUsername,
+  getSessionStatus,
+  logoutSession,
   WORKSPACE_ID,
 } from './services/erpService';
 import {
@@ -52,13 +49,14 @@ function AuthenticatedWorkspace({
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [printDoc, setPrintDoc] = React.useState<PrintableDocumentData | null>(null);
 
-  const erp = useErpData(user);
+  const erp = useErpData(user, onSignOut);
 
   const currency = erp.settings?.currency || 'PEN';
   const timezone = erp.settings?.timezone || 'America/Lima';
   const businessName = erp.settings?.businessName || 'Panificadora Artesanal';
   const today = getTodayInTimezone(timezone);
-  const userLabel = user.email || user.displayName || user.username;
+  const userLabel =
+    extractDisplayUsername(user.username || user.email || '') || user.displayName || 'Usuario';
   const ownerId = WORKSPACE_ID;
   const allowedModules = ROLE_ALLOWED_MODULES[user.role] || ROLE_ALLOWED_MODULES.caja;
 
@@ -82,8 +80,11 @@ function AuthenticatedWorkspace({
     } catch {
       // Ignorar
     }
-    await signOut(auth);
-    onSignOut();
+    try {
+      await logoutSession();
+    } finally {
+      onSignOut();
+    }
   };
 
   // Contadores de alerta para barra lateral
@@ -173,6 +174,8 @@ function AuthenticatedWorkspace({
                 <ProductionView
                   ownerId={ownerId}
                   userEmail={userLabel}
+                  businessName={businessName}
+                  lotExpirationDays={erp.settings?.lotExpirationDays ?? 20}
                   today={today}
                   timezone={timezone}
                   currency={currency}
@@ -188,10 +191,13 @@ function AuthenticatedWorkspace({
                   ownerId={ownerId}
                   userEmail={userLabel}
                   userRole={user.role}
+                  businessName={businessName}
+                  lotExpirationDays={erp.settings?.lotExpirationDays ?? 20}
                   timezone={timezone}
                   currency={currency}
                   products={erp.products}
                   lots={erp.lots}
+                  productions={erp.productions}
                   movements={erp.movements}
                   reservations={erp.reservations}
                   onNavigate={setActiveModule}
@@ -221,6 +227,7 @@ function AuthenticatedWorkspace({
                 <ReservationsView
                   ownerId={ownerId}
                   userEmail={userLabel}
+                  userRole={user.role}
                   today={today}
                   currency={currency}
                   settings={erp.settings}
@@ -341,84 +348,51 @@ function AuthenticatedWorkspace({
 
 type AccessState =
   | { kind: 'loading' }
-  | { kind: 'unauthenticated' }
-  | { kind: 'pending'; email: string; firebaseUser: User }
-  | { kind: 'inactive'; email: string; firebaseUser: User }
-  | { kind: 'error'; message: string; firebaseUser: User | null }
+  | { kind: 'unauthenticated'; hasAdmin: boolean; notice?: string | null }
+  | { kind: 'error'; message: string }
   | { kind: 'authorized'; user: ErpUser };
 
 export default function App() {
   const [accessState, setAccessState] = React.useState<AccessState>({ kind: 'loading' });
 
-  const evaluateFirebaseUser = React.useCallback(async (firebaseUser: User | null) => {
-    if (!firebaseUser) {
-      setAccessState({ kind: 'unauthenticated' });
-      return;
-    }
-
+  const checkSession = React.useCallback(async () => {
     setAccessState({ kind: 'loading' });
     try {
-      const resolution = await resolveUserWorkspaceMembership({
-        uid: firebaseUser.uid,
-        email: firebaseUser.email,
-        displayName: firebaseUser.displayName,
-      });
-
-      if (resolution.status === 'pending') {
-        setAccessState({
-          kind: 'pending',
-          email: firebaseUser.email || '',
-          firebaseUser,
-        });
-        return;
+      const session = await getSessionStatus();
+      if (session.authenticated && session.user) {
+        setAccessState({ kind: 'authorized', user: session.user });
+      } else {
+        setAccessState({ kind: 'unauthenticated', hasAdmin: session.hasAdmin, notice: null });
       }
-
-      if (resolution.status === 'inactive' || !resolution.member) {
-        setAccessState({
-          kind: 'inactive',
-          email: firebaseUser.email || '',
-          firebaseUser,
-        });
-        return;
-      }
-
-      const member = resolution.member;
-      if (member.role === 'administrador') {
-        await migrateLegacyUidDataIfNeeded(firebaseUser.uid, member.email);
-        await ensureBusinessSettings(WORKSPACE_ID);
-      }
-
-      const mapped: ErpUser = {
-        id: firebaseUser.uid,
-        username: member.displayName || member.email.split('@')[0] || 'Usuario',
-        email: member.email,
-        displayName: member.displayName,
-        role: member.role,
-        active: member.active,
-        createdAtMs: Date.now(),
-        updatedAtMs: Date.now(),
-      };
-      setAccessState({ kind: 'authorized', user: mapped });
     } catch (err) {
       setAccessState({
         kind: 'error',
-        message: err instanceof Error ? err.message : 'No se pudo verificar el acceso al sistema.',
-        firebaseUser,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo verificar la sesión con el servidor.',
       });
     }
   }, []);
 
   React.useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      void evaluateFirebaseUser(firebaseUser);
-    });
-    return () => unsubscribe();
-  }, [evaluateFirebaseUser]);
+    void checkSession();
+  }, [checkSession]);
 
-  const handlePendingSignOut = async () => {
-    await signOut(auth);
-    setAccessState({ kind: 'unauthenticated' });
-  };
+  const handleSignOutToLogin = React.useCallback(() => {
+    setAccessState({ kind: 'unauthenticated', hasAdmin: true, notice: null });
+    void getSessionStatus()
+      .then((session) => {
+        if (!session.authenticated) {
+          setAccessState({
+            kind: 'unauthenticated',
+            hasAdmin: session.hasAdmin,
+            notice: null,
+          });
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   return (
     <ErrorBoundary>
@@ -429,45 +403,11 @@ export default function App() {
           </div>
         </div>
       ) : accessState.kind === 'unauthenticated' ? (
-        <AuthScreen />
-      ) : accessState.kind === 'pending' || accessState.kind === 'inactive' ? (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-sm">
-            <div className="flex items-start gap-3">
-              <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {accessState.kind === 'inactive'
-                    ? 'Acceso suspendido'
-                    : 'Acceso pendiente de autorización'}
-                </h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {accessState.kind === 'inactive'
-                    ? `La cuenta ${accessState.email} fue suspendida por el Administrador del sistema.`
-                    : `Este ERP ya tiene un Administrador asignado. Solicita al Administrador que agregue el correo ${accessState.email} en Configuración con el rol de Panadero, Caja o Administrador.`}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => void evaluateFirebaseUser(accessState.firebaseUser)}
-                className="px-3 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Verificar acceso
-              </button>
-              <button
-                type="button"
-                onClick={() => void handlePendingSignOut()}
-                className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Cambiar cuenta
-              </button>
-            </div>
-          </div>
-        </div>
+        <AuthScreen
+          hasAdmin={accessState.hasAdmin}
+          initialError={accessState.notice}
+          onAuthenticated={(user) => setAccessState({ kind: 'authorized', user })}
+        />
       ) : accessState.kind === 'error' ? (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-6 space-y-4 shadow-sm">
@@ -476,30 +416,18 @@ export default function App() {
             </h2>
             <p className="text-xs text-rose-700 leading-relaxed">{accessState.message}</p>
             <div className="flex items-center justify-end gap-2">
-              {accessState.firebaseUser && (
-                <button
-                  type="button"
-                  onClick={() => void evaluateFirebaseUser(accessState.firebaseUser)}
-                  className="px-3 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800"
-                >
-                  Reintentar
-                </button>
-              )}
               <button
                 type="button"
-                onClick={() => void handlePendingSignOut()}
-                className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+                onClick={() => void checkSession()}
+                className="px-3 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800"
               >
-                Cerrar sesión
+                Reintentar
               </button>
             </div>
           </div>
         </div>
       ) : (
-        <AuthenticatedWorkspace
-          user={accessState.user}
-          onSignOut={() => setAccessState({ kind: 'unauthenticated' })}
-        />
+        <AuthenticatedWorkspace user={accessState.user} onSignOut={handleSignOutToLogin} />
       )}
     </ErrorBoundary>
   );

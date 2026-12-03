@@ -59,11 +59,9 @@ export function CustomersView({
   const [whatsapp, setWhatsapp] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [address, setAddress] = React.useState('');
-  const [birthDate, setBirthDate] = React.useState('');
   const [preferences, setPreferences] = React.useState('');
   const [observations, setObservations] = React.useState('');
   const [status, setStatus] = React.useState<'activo' | 'inactivo'>('activo');
-  const [loyaltyPoints, setLoyaltyPoints] = React.useState(0);
 
   const segCfg = settings?.segmentationConfig || {
     frequentMinPurchases: 3,
@@ -187,11 +185,9 @@ export function CustomersView({
     setWhatsapp('');
     setEmail('');
     setAddress('');
-    setBirthDate('');
     setPreferences('');
     setObservations('');
     setStatus('activo');
-    setLoyaltyPoints(0);
     setErrorMsg(null);
     setModalOpen(true);
   };
@@ -203,11 +199,9 @@ export function CustomersView({
     setWhatsapp(c.whatsapp);
     setEmail(c.email);
     setAddress(c.address);
-    setBirthDate(c.birthDate);
     setPreferences(c.preferences);
     setObservations(c.observations);
     setStatus(c.status);
-    setLoyaltyPoints(c.loyaltyPoints);
     setErrorMsg(null);
     setModalOpen(true);
   };
@@ -225,11 +219,9 @@ export function CustomersView({
           whatsapp,
           email,
           address,
-          birthDate,
           preferences,
           observations,
           status,
-          loyaltyPoints,
         });
       } else {
         const code = generateSequentialCode('CLI', customers.length);
@@ -241,7 +233,6 @@ export function CustomersView({
           whatsapp,
           email,
           address,
-          birthDate,
           preferences,
           observations,
           registeredDate: today,
@@ -483,9 +474,8 @@ export function CustomersView({
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Puntos fidelización / Estado</span>
+                  <span className="text-slate-500 block">Estado</span>
                   <span className="font-mono text-slate-800">
-                    {detailCustomer.loyaltyPoints} pts ·{' '}
                     <StatusText
                       tone={detailCustomer.status === 'activo' ? 'emerald' : 'slate'}
                       label={detailCustomer.status}
@@ -501,10 +491,6 @@ export function CustomersView({
                 </p>
                 <p>
                   <strong>Dirección:</strong> {detailCustomer.address || '—'}
-                </p>
-                <p>
-                  <strong>Cumpleaños:</strong>{' '}
-                  {detailCustomer.birthDate ? formatDisplayDate(detailCustomer.birthDate) : '—'}
                 </p>
                 <p>
                   <strong>Preferencias:</strong> {detailCustomer.preferences || '—'}
@@ -576,24 +562,13 @@ export function CustomersView({
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">Correo</label>
                   <input
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Fecha de nacimiento
-                  </label>
-                  <input
-                    type="date"
-                    value={birthDate}
-                    onChange={(e) => setBirthDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -618,31 +593,17 @@ export function CustomersView({
                   />
                 </div>
                 {editing && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Estado</label>
-                      <select
-                        value={status}
-                        onChange={(e) => setStatus(e.target.value as 'activo' | 'inactivo')}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      >
-                        <option value="activo">Activo</option>
-                        <option value="inactivo">Inactivo</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Puntos fidelización
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={loyaltyPoints}
-                        onChange={(e) => setLoyaltyPoints(Number(e.target.value))}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
-                      />
-                    </div>
-                  </>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Estado</label>
+                    <select
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value as 'activo' | 'inactivo')}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="activo">Activo</option>
+                      <option value="inactivo">Inactivo</option>
+                    </select>
+                  </div>
                 )}
               </div>
 

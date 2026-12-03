@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   MessageCircle,
   PackageCheck,
+  Pencil,
   Plus,
   Printer,
   Trash2,
@@ -20,19 +21,28 @@ import {
   deliverReservation,
   markReservationReady,
   updateReservationShipping,
+  updateReservationStatus,
 } from '../services/erpService';
 import type {
   BusinessSettings,
   CurrencyCode,
   Customer,
+  ErpRole,
   Lot,
   NavModule,
   PrintableDocumentData,
   Product,
   Reservation,
+  ReservationDeliveryStatus,
   ReservationItem,
 } from '../types/erp';
-import { addDays, formatCurrency, formatDisplayDate, generateSequentialCode } from '../utils/formatters';
+import {
+  addDays,
+  formatCurrency,
+  formatDisplayDate,
+  formatDisplayTime12h,
+  generateSequentialCode,
+} from '../utils/formatters';
 import {
   ConfirmDialog,
   EmptyState,
@@ -40,9 +50,11 @@ import {
   SearchInput,
   StatusText,
 } from './ui/DataTableControls';
+import { PickupSection } from './ui/PickupSection';
 
 interface DraftResLine {
   productId: string;
+  lotId: string;
   quantity: number;
   agreedUnitPrice: number;
 }
@@ -56,9 +68,34 @@ const DELIVERY_LABELS: Record<Reservation['deliveryStatus'], string> = {
   cancelada: 'Cancelada',
 };
 
+const HOURS_12 = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+
+function parseTime24To12Parts(time24: string): {
+  hour12: string;
+  minute: string;
+  period: 'AM' | 'PM';
+} {
+  const match = (time24 || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return { hour12: '04', minute: '00', period: 'PM' };
+  const h24 = Math.min(23, Math.max(0, Number(match[1])));
+  const min = String(Math.min(59, Math.max(0, Number(match[2])))).padStart(2, '0');
+  const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return { hour12: String(h12).padStart(2, '0'), minute: min, period };
+}
+
+function buildTime24From12Parts(hour12: string, minute: string, period: 'AM' | 'PM'): string {
+  const h = Math.min(12, Math.max(1, Number(hour12) || 12));
+  let h24 = h % 12;
+  if (period === 'PM') h24 += 12;
+  return `${String(h24).padStart(2, '0')}:${minute.padStart(2, '0')}`;
+}
+
 export function ReservationsView({
   ownerId,
   userEmail,
+  userRole = 'administrador',
   today,
   currency,
   settings,
@@ -72,6 +109,7 @@ export function ReservationsView({
 }: {
   ownerId: string;
   userEmail: string;
+  userRole?: ErpRole;
   today: string;
   currency: CurrencyCode;
   settings: BusinessSettings | null;
@@ -83,6 +121,7 @@ export function ReservationsView({
   onPrintSummary: (doc: PrintableDocumentData) => void;
   onNavigate: (m: NavModule) => void;
 }) {
+  const isAdmin = userRole === 'administrador';
   const [search, setSearch] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState('all');
   const [page, setPage] = React.useState(1);
@@ -100,6 +139,8 @@ export function ReservationsView({
   const [confirmImmediately, setConfirmImmediately] = React.useState(true);
   const [observations, setObservations] = React.useState('');
   const [lines, setLines] = React.useState<DraftResLine[]>([]);
+  const [pickupOption, setPickupOption] = React.useState('');
+  const [pickupNotes, setPickupNotes] = React.useState('');
   const [isNationalShipping, setIsNationalShipping] = React.useState(false);
   const [shippingDepartment, setShippingDepartment] = React.useState('');
   const [shippingProvince, setShippingProvince] = React.useState('');
@@ -128,6 +169,12 @@ export function ReservationsView({
 
   // Cancelar
   const [cancelTarget, setCancelTarget] = React.useState<Reservation | null>(null);
+
+  // Modificar estado (Solo Administrador)
+  const [statusTarget, setStatusTarget] = React.useState<Reservation | null>(null);
+  const [nextStatus, setNextStatus] = React.useState<ReservationDeliveryStatus>('confirmada');
+  const [statusReason, setStatusReason] = React.useState('');
+
   const [saving, setSaving] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -160,6 +207,8 @@ export function ReservationsView({
     setAdvancePaid(0);
     setPaymentMethod(paymentMethods[0] || 'Efectivo');
     setConfirmImmediately(true);
+    setPickupOption('');
+    setPickupNotes('');
     setIsNationalShipping(false);
     setShippingDepartment('');
     setShippingProvince('');
@@ -173,6 +222,7 @@ export function ReservationsView({
       setLines([
         {
           productId: firstProd.id,
+          lotId: '',
           quantity: 1,
           agreedUnitPrice: firstProd.suggestedPrice ?? 32,
         },
@@ -185,6 +235,21 @@ export function ReservationsView({
 
   const draftTotal = lines.reduce((a, l) => a + l.quantity * l.agreedUnitPrice, 0);
 
+  const handleSelectPickupOption = (nextOption: string) => {
+    const prevWasCourier = /shalom|olva/i.test(pickupOption);
+    const nextIsCourier = /shalom|olva/i.test(nextOption);
+    setPickupOption(nextOption);
+    if (nextIsCourier) {
+      setIsNationalShipping(true);
+      setTransportAgency(nextOption.trim());
+    } else if (prevWasCourier) {
+      setIsNationalShipping(false);
+      setTransportAgency((prevAgency) =>
+        /shalom|olva/i.test(prevAgency) ? '' : prevAgency
+      );
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const cust = customers.find((c) => c.id === customerId);
@@ -195,19 +260,32 @@ export function ReservationsView({
     setSaving(true);
     setErrorMsg(null);
     try {
+      const lotsById = new Map(activeLots.map((l) => [l.id, l]));
       const resItems: ReservationItem[] = lines.map((line) => {
         const prod = productsById.get(line.productId);
         if (!prod) throw new Error('Seleccione un producto válido.');
+        const selectedLot = line.lotId ? lotsById.get(line.lotId) : undefined;
+        if (line.lotId && !selectedLot) {
+          throw new Error(`El lote seleccionado para ${prod.name} ya no está disponible.`);
+        }
+        if (selectedLot && confirmImmediately && line.quantity > selectedLot.availableStock) {
+          throw new Error(
+            `Stock disponible insuficiente en lote ${selectedLot.lotCode} (Disp: ${selectedLot.availableStock}).`
+          );
+        }
         return {
           productId: prod.id,
           productName: prod.name,
           variant: prod.presentation,
-          lotId: '',
-          lotCode: 'Por asignar',
+          lotId: selectedLot ? selectedLot.id : '',
+          lotCode: selectedLot ? selectedLot.lotCode : 'Por asignar',
           quantity: line.quantity,
           deliveredQuantity: 0,
           agreedUnitPrice: line.agreedUnitPrice,
-          unitCost: prod.estimatedCost ?? 0,
+          unitCost:
+            selectedLot && selectedLot.unitCost > 0
+              ? selectedLot.unitCost
+              : prod.estimatedCost ?? 0,
           subtotal: Number((line.quantity * line.agreedUnitPrice).toFixed(2)),
         };
       });
@@ -217,6 +295,8 @@ export function ReservationsView({
         reservationNumber: code,
         createdDate: today,
         customer: cust,
+        pickupOption,
+        pickupNotes,
         isNationalShipping,
         shippingDepartment,
         shippingProvince,
@@ -318,6 +398,21 @@ export function ReservationsView({
     }
   };
 
+  const handleChangeStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!statusTarget) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await updateReservationStatus(statusTarget, nextStatus, statusReason);
+      setStatusTarget(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo cambiar el estado.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const plus3Days = addDays(today, 3);
   const filtered = reservations.filter((r) => {
     const isOverdue =
@@ -357,7 +452,7 @@ export function ReservationsView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-500">
-          Puedes reservar productos incluso de lotes futuros; el lote específico se asignará al momento de la entrega.
+          Puedes seleccionar el lote al momento de reservar o dejarlo para descontar después al entregar.
         </p>
         <button
           type="button"
@@ -370,7 +465,7 @@ export function ReservationsView({
         </button>
       </div>
 
-      {errorMsg && !newModal && !deliverTarget && (
+      {errorMsg && !newModal && !deliverTarget && !statusTarget && !shippingTarget && (
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between">
           <span>{errorMsg}</span>
           <button type="button" onClick={() => setErrorMsg(null)} className="underline">
@@ -467,7 +562,9 @@ export function ReservationsView({
                             }`}
                           >
                             {formatDisplayDate(r.expectedDeliveryDate)}{' '}
-                            {r.expectedDeliveryTime || ''}
+                            {r.expectedDeliveryTime
+                              ? formatDisplayTime12h(r.expectedDeliveryTime)
+                              : ''}
                           </span>
                         </td>
                         <td className="px-4 py-3">
@@ -482,9 +579,22 @@ export function ReservationsView({
                           <span className="font-mono font-medium text-slate-800 block">
                             {deliveredQty}/{totalQty} entregados
                           </span>
-                          <span className="truncate max-w-[200px] block">
-                            {r.items.map((it) => `${it.productName} (${it.quantity})`).join(', ')}
+                          <span className="truncate max-w-[220px] block">
+                            {r.items
+                              .map(
+                                (it) =>
+                                  `${it.productName} (${it.quantity}${
+                                    it.lotId ? ` · ${it.lotCode}` : ''
+                                  })`
+                              )
+                              .join(', ')}
                           </span>
+                          {r.pickupOption && (
+                            <span className="block text-[11px] text-slate-500 mt-0.5 truncate max-w-[200px]">
+                              Recojo: {r.pickupOption}
+                              {r.pickupNotes ? ` (${r.pickupNotes})` : ''}
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
                           {formatCurrency(r.total, currency)}
@@ -516,18 +626,35 @@ export function ReservationsView({
                           />
                         </td>
                         <td className="px-4 py-3 space-y-1">
-                          <StatusText
-                            tone={
-                              r.deliveryStatus === 'entregada'
-                                ? 'emerald'
-                                : r.deliveryStatus === 'cancelada'
-                                ? 'rose'
-                                : r.deliveryStatus === 'lista'
-                                ? 'blue'
-                                : 'amber'
-                            }
-                            label={DELIVERY_LABELS[r.deliveryStatus]}
-                          />
+                          <div className="flex items-center gap-1.5">
+                            <StatusText
+                              tone={
+                                r.deliveryStatus === 'entregada'
+                                  ? 'emerald'
+                                  : r.deliveryStatus === 'cancelada'
+                                  ? 'rose'
+                                  : r.deliveryStatus === 'lista'
+                                  ? 'blue'
+                                  : 'amber'
+                              }
+                              label={DELIVERY_LABELS[r.deliveryStatus]}
+                            />
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStatusTarget(r);
+                                  setNextStatus(r.deliveryStatus);
+                                  setStatusReason('');
+                                  setErrorMsg(null);
+                                }}
+                                className="p-1 text-slate-400 hover:text-slate-900 rounded"
+                                title="Modificar estado de reserva (Administrador)"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                           {isOverdue && (
                             <span className="block text-[11px] font-semibold text-rose-700">
                               Atrasada
@@ -554,7 +681,15 @@ export function ReservationsView({
                                 paymentStatus: r.paymentStatus,
                                 deliveryInfo: `Entrega: ${formatDisplayDate(
                                   r.expectedDeliveryDate
-                                )}${r.expectedDeliveryTime ? ' ' + r.expectedDeliveryTime : ''} (${DELIVERY_LABELS[r.deliveryStatus]})`,
+                                )}${
+                                  r.expectedDeliveryTime
+                                    ? ' ' + formatDisplayTime12h(r.expectedDeliveryTime)
+                                    : ''
+                                } (${DELIVERY_LABELS[r.deliveryStatus]})${
+                                  r.pickupOption
+                                    ? ` · Recojo: ${r.pickupOption}${r.pickupNotes ? ` (${r.pickupNotes})` : ''}`
+                                    : ''
+                                }`,
                                 items: r.items.map((it) => ({
                                   name: it.productName,
                                   lotCode: it.lotCode || 'Por asignar',
@@ -770,15 +905,72 @@ export function ReservationsView({
                       onChange={(e) => setHasDeliveryTime(e.target.checked)}
                       className="rounded border-slate-300"
                     />
-                    Hora de entrega
+                    Hora de entrega (12h)
                   </label>
-                  <input
-                    type="time"
-                    disabled={!hasDeliveryTime}
-                    value={expectedDeliveryTime}
-                    onChange={(e) => setExpectedDeliveryTime(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono disabled:opacity-50 disabled:bg-slate-100"
-                  />
+                  {(() => {
+                    const { hour12, minute, period } = parseTime24To12Parts(expectedDeliveryTime);
+                    return (
+                      <div
+                        className={`flex items-center gap-1 px-2 py-1.5 border border-slate-200 rounded-lg font-mono text-sm ${
+                          !hasDeliveryTime ? 'opacity-50 bg-slate-100' : 'bg-white'
+                        }`}
+                      >
+                        <select
+                          disabled={!hasDeliveryTime}
+                          value={hour12}
+                          onChange={(e) =>
+                            setExpectedDeliveryTime(
+                              buildTime24From12Parts(e.target.value, minute, period)
+                            )
+                          }
+                          aria-label="Hora"
+                          className="bg-transparent focus:outline-none py-0.5"
+                        >
+                          {HOURS_12.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-slate-400">:</span>
+                        <select
+                          disabled={!hasDeliveryTime}
+                          value={minute}
+                          onChange={(e) =>
+                            setExpectedDeliveryTime(
+                              buildTime24From12Parts(hour12, e.target.value, period)
+                            )
+                          }
+                          aria-label="Minutos"
+                          className="bg-transparent focus:outline-none py-0.5"
+                        >
+                          {MINUTES_60.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          disabled={!hasDeliveryTime}
+                          value={period}
+                          onChange={(e) =>
+                            setExpectedDeliveryTime(
+                              buildTime24From12Parts(
+                                hour12,
+                                minute,
+                                e.target.value as 'AM' | 'PM'
+                              )
+                            )
+                          }
+                          aria-label="AM o PM"
+                          className="ml-auto bg-slate-100 rounded px-1.5 py-0.5 text-xs font-semibold text-slate-700 focus:outline-none"
+                        >
+                          <option value="AM">AM</option>
+                          <option value="PM">PM</option>
+                        </select>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -792,7 +984,12 @@ export function ReservationsView({
                       if (!prod) return;
                       setLines([
                         ...lines,
-                        { productId: prod.id, quantity: 1, agreedUnitPrice: prod.suggestedPrice ?? 32 },
+                        {
+                          productId: prod.id,
+                          lotId: '',
+                          quantity: 1,
+                          agreedUnitPrice: prod.suggestedPrice ?? 32,
+                        },
                       ]);
                     }}
                     className="text-xs font-medium text-slate-900 underline"
@@ -802,15 +999,20 @@ export function ReservationsView({
                 </div>
 
                 {lines.map((line, idx) => {
-                  const totalAvailForProd = activeLots
-                    .filter((l) => l.productId === line.productId)
-                    .reduce((acc, l) => acc + l.availableStock, 0);
+                  const matchingLots = activeLots.filter((l) => l.productId === line.productId);
+                  const selectedLot = line.lotId
+                    ? matchingLots.find((l) => l.id === line.lotId)
+                    : undefined;
+                  const totalAvailForProd = matchingLots.reduce(
+                    (acc, l) => acc + l.availableStock,
+                    0
+                  );
                   return (
                     <div
                       key={idx}
                       className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-slate-50 p-3 rounded-lg border border-slate-200"
                     >
-                      <div className="sm:col-span-6">
+                      <div className="sm:col-span-4">
                         <label className="block text-[11px] text-slate-600 mb-1">
                           Producto *
                         </label>
@@ -822,6 +1024,7 @@ export function ReservationsView({
                             copy[idx] = {
                               ...copy[idx],
                               productId: e.target.value,
+                              lotId: '',
                               agreedUnitPrice: prod?.suggestedPrice ?? copy[idx].agreedUnitPrice,
                             };
                             setLines(copy);
@@ -835,26 +1038,62 @@ export function ReservationsView({
                           ))}
                         </select>
                       </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] text-slate-600 mb-1">
+                          Lote de stock
+                        </label>
+                        <select
+                          value={line.lotId}
+                          onChange={(e) => {
+                            const nextLotId = e.target.value;
+                            const nextLot = matchingLots.find((l) => l.id === nextLotId);
+                            const copy = [...lines];
+                            copy[idx] = {
+                              ...copy[idx],
+                              lotId: nextLotId,
+                              quantity:
+                                nextLot && confirmImmediately
+                                  ? Math.min(copy[idx].quantity, Math.max(1, nextLot.availableStock))
+                                  : copy[idx].quantity,
+                            };
+                            setLines(copy);
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-mono"
+                        >
+                          <option value="">Descontar después (al entregar)</option>
+                          {matchingLots.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.lotCode} (Disp: {l.availableStock})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <div className="sm:col-span-2">
                         <label className="block text-[11px] text-slate-600 mb-1">
-                          Cant. (Disp: {totalAvailForProd})
+                          Cant. ({selectedLot ? `Máx: ${selectedLot.availableStock}` : `Disp: ${totalAvailForProd}`})
                         </label>
                         <input
                           type="number"
                           min="1"
+                          max={selectedLot && confirmImmediately ? selectedLot.availableStock : undefined}
                           required
                           value={line.quantity}
                           onChange={(e) => {
+                            const rawQty = Math.max(1, Number(e.target.value));
+                            const boundedQty =
+                              selectedLot && confirmImmediately
+                                ? Math.min(rawQty, Math.max(1, selectedLot.availableStock))
+                                : rawQty;
                             const copy = [...lines];
-                            copy[idx] = { ...copy[idx], quantity: Math.max(1, Number(e.target.value)) };
+                            copy[idx] = { ...copy[idx], quantity: boundedQty };
                             setLines(copy);
                           }}
                           className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-mono"
                         />
                       </div>
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-2">
                         <label className="block text-[11px] text-slate-600 mb-1">
-                          Precio acordado ({currency})
+                          P. Acordado ({currency})
                         </label>
                         <input
                           type="number"
@@ -926,19 +1165,24 @@ export function ReservationsView({
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-3">
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isNationalShipping}
-                    onChange={(e) => setIsNationalShipping(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  Envío Nacional (Despacho a otro departamento / provincia)
-                </label>
+              <PickupSection
+                settings={settings}
+                pickupOption={pickupOption}
+                onChangePickupOption={handleSelectPickupOption}
+                pickupNotes={pickupNotes}
+                onChangePickupNotes={setPickupNotes}
+                onError={setErrorMsg}
+              />
 
-                {isNationalShipping && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              {isNationalShipping && (
+                <div className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Envío Nacional (Despacho a otro departamento / provincia)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[11px] text-slate-600 mb-1">Departamento</label>
                       <input
@@ -1000,8 +1244,8 @@ export function ReservationsView({
                       />
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
                 <input
@@ -1010,7 +1254,9 @@ export function ReservationsView({
                   onChange={(e) => setConfirmImmediately(e.target.checked)}
                   className="rounded border-slate-300"
                 />
-                Confirmar reserva inmediatamente (el lote se asignará al entregar)
+                {lines.some((l) => Boolean(l.lotId))
+                  ? 'Confirmar reserva inmediatamente (separa el stock de los lotes seleccionados)'
+                  : 'Confirmar reserva inmediatamente (el lote se asignará y descontará al entregar)'}
               </label>
 
               <div>
@@ -1299,6 +1545,81 @@ export function ReservationsView({
                   className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg"
                 >
                   {saving ? 'Guardando...' : 'Guardar Guía'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Modificar Estado de Reserva (Administrador) */}
+      {statusTarget && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                Modificar Estado — {statusTarget.reservationNumber}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setStatusTarget(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {errorMsg && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                {errorMsg}
+              </div>
+            )}
+            <p className="text-xs text-slate-600">
+              Cliente: <strong>{statusTarget.customerName}</strong> · Estado actual:{' '}
+              <strong>{DELIVERY_LABELS[statusTarget.deliveryStatus]}</strong>
+            </p>
+            <form onSubmit={handleChangeStatus} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nuevo estado de reserva
+                </label>
+                <select
+                  value={nextStatus}
+                  onChange={(e) => setNextStatus(e.target.value as ReservationDeliveryStatus)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {(Object.keys(DELIVERY_LABELS) as ReservationDeliveryStatus[]).map((st) => (
+                    <option key={st} value={st}>
+                      {DELIVERY_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Motivo / Observación (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={statusReason}
+                  onChange={(e) => setStatusReason(e.target.value)}
+                  placeholder="Ej: Ajuste de estado autorizado por administración"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStatusTarget(null)}
+                  className="px-4 py-2 text-sm border border-slate-200 rounded-lg"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || nextStatus === statusTarget.deliveryStatus}
+                  className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg disabled:opacity-50"
+                >
+                  {saving ? 'Guardando...' : 'Actualizar Estado'}
                 </button>
               </div>
             </form>

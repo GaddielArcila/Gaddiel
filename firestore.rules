@@ -17,8 +17,11 @@ service cloud.firestore {
 
     function isVerified() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.email is string;
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email_verified == true
+          || request.auth.token.firebase.sign_in_provider == 'password'
+        );
     }
 
     function authEmail() {
@@ -70,7 +73,7 @@ service cloud.firestore {
     }
 
     function isPanadero() {
-      return isActiveMember() && memberData().role == 'panadero';
+      return isActiveMember() && memberData().role in ['produccion', 'panadero'];
     }
 
     function isCaja() {
@@ -135,12 +138,13 @@ service cloud.firestore {
       return data.keys().hasAll([
         'ownerId', 'email', 'displayName', 'role', 'active', 'uid', 'createdAt', 'updatedAt'
       ]) && data.keys().hasOnly([
-        'ownerId', 'email', 'displayName', 'role', 'active', 'uid', 'createdAt', 'updatedAt'
+        'ownerId', 'email', 'username', 'displayName', 'role', 'active', 'uid', 'createdAt', 'updatedAt'
       ])
       && data.ownerId == 'erp_workspace'
       && isValidEmailId(data.email)
+      && (!('username' in data.keys()) || isBoundedString(data.username, 1, 60))
       && isBoundedString(data.displayName, 1, 120)
-      && data.role in ['administrador', 'panadero', 'caja']
+      && data.role in ['administrador', 'produccion', 'panadero', 'caja']
       && data.active is bool
       && isBoundedString(data.uid, 0, 128);
     }
@@ -545,7 +549,7 @@ service cloud.firestore {
           (isAdmin()
             && (memberEmail != authEmail() || (incoming().role == existing().role && incoming().active == existing().active))
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'role', 'active', 'uid', 'updatedAt'
+              'username', 'displayName', 'role', 'active', 'uid', 'updatedAt'
             ]))
           || (
             memberEmail == authEmail()

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Factory, Plus, RotateCcw, X } from 'lucide-react';
+import { Factory, Plus, RotateCcw, Ticket, X } from 'lucide-react';
 import {
   annulProduction,
   BusinessRuleError,
@@ -21,10 +21,13 @@ import {
   SearchInput,
   StatusText,
 } from './ui/DataTableControls';
+import { LotTicketsModal, type LotTicketData } from './LotTicketsModal';
 
 export function ProductionView({
   ownerId,
   userEmail,
+  businessName = 'Mi Panadería',
+  lotExpirationDays = 20,
   today,
   timezone,
   currency,
@@ -35,6 +38,8 @@ export function ProductionView({
 }: {
   ownerId: string;
   userEmail: string;
+  businessName?: string;
+  lotExpirationDays?: number;
   today: string;
   timezone: string;
   currency: CurrencyCode;
@@ -51,6 +56,7 @@ export function ProductionView({
   const [modalOpen, setModalOpen] = React.useState(false);
   const [editingProd, setEditingProd] = React.useState<Production | null>(null);
   const [annulTarget, setAnnulTarget] = React.useState<Production | null>(null);
+  const [ticketTarget, setTicketTarget] = React.useState<LotTicketData | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -80,8 +86,7 @@ export function ProductionView({
     setProductionDate(today);
     setQuantityProduced(50);
     setWeightGrams(firstProd?.weightGrams || 900);
-    const todayLots = productions.filter((p) => p.productionDate === today).length;
-    setLotCode(generateLotCode(today, todayLots));
+    setLotCode(generateLotCode(today));
     setLocation('Almacén Principal');
     setHasCostData(true);
     setCostMode('total');
@@ -148,13 +153,6 @@ export function ProductionView({
       } else {
         const selectedProd = products.find((p) => p.id === productId);
         if (!selectedProd) throw new BusinessRuleError('Seleccione un producto válido.');
-
-        // Evitar duplicación accidental por mismo lote
-        if (productions.some((p) => p.lotCode === lotCode.trim() && p.status === 'confirmada')) {
-          throw new BusinessRuleError(
-            `Ya existe una producción confirmada con el código de lote ${lotCode}.`
-          );
-        }
 
         const code = generateSequentialCode('PROD', productions.length);
         await registerProduction(ownerId, userEmail, {
@@ -352,9 +350,28 @@ export function ProductionView({
                           label={p.status === 'confirmada' ? 'Confirmada' : 'Anulada'}
                         />
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
                         {p.status === 'confirmada' && (
-                          <>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTicketTarget({
+                                  lotCode: p.lotCode,
+                                  productName: p.productName,
+                                  variant: p.variant,
+                                  weightGrams: p.weightGrams,
+                                  productionDate: p.productionDate,
+                                  quantityProduced: Math.max(1, p.quantityProduced),
+                                  responsible: p.responsible,
+                                })
+                              }
+                              className="p-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors inline-flex items-center"
+                              title="Generar tickets de lote (3.5 × 2 cm)"
+                              aria-label={`Generar tickets para lote ${p.lotCode}`}
+                            >
+                              <Ticket className="w-4 h-4" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditModal(p)}
@@ -371,7 +388,7 @@ export function ProductionView({
                               <RotateCcw className="w-3.5 h-3.5" />
                               Anular
                             </button>
-                          </>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -455,8 +472,7 @@ export function ProductionView({
                     onChange={(e) => {
                       setProductionDate(e.target.value);
                       if (!editingProd) {
-                        const cnt = productions.filter((p) => p.productionDate === e.target.value).length;
-                        setLotCode(generateLotCode(e.target.value, cnt));
+                        setLotCode(generateLotCode(e.target.value));
                       }
                     }}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono disabled:bg-slate-50"
@@ -488,6 +504,7 @@ export function ProductionView({
                     required
                     value={lotCode}
                     onChange={(e) => setLotCode(e.target.value)}
+                    placeholder="Ej: LOT-2026.11.29"
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono disabled:bg-slate-50"
                   />
                 </div>
@@ -708,6 +725,13 @@ export function ProductionView({
         loading={saving}
         onConfirm={handleConfirmAnnul}
         onCancel={() => setAnnulTarget(null)}
+      />
+
+      <LotTicketsModal
+        data={ticketTarget}
+        businessName={businessName}
+        lotExpirationDays={lotExpirationDays}
+        onClose={() => setTicketTarget(null)}
       />
     </div>
   );

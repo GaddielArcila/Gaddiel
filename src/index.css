@@ -23,24 +23,29 @@
   font-variant-numeric: tabular-nums;
 }
 
+@page thermal-label {
+  size: 3.5cm 2cm;
+  margin: 0;
+}
+
 @media print {
-  body * {
-    visibility: hidden;
-  }
-  #printable-summary,
-  #printable-summary * {
-    visibility: visible;
-  }
-  #printable-summary {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    padding: 24px;
-    background: #ffffff;
-    color: #0f172a;
-  }
   .no-print {
     display: none !important;
+  }
+  body.printing-lot-tickets #root {
+    display: none !important;
+  }
+  body.printing-lot-tickets #lot-tickets-portal {
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+  }
+  body.printing-lot-tickets .lot-tickets-dialog {
+    border: none !important;
+    box-shadow: none !important;
+  }
+  body.printing-lot-tickets .lot-tickets-scroll {
+    overflow: visible !important;
+    background: #ffffff !important;
   }
 }

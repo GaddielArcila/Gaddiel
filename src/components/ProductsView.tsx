@@ -7,15 +7,16 @@ import {
   toggleSpecialPrice,
   updateProduct,
 } from '../services/erpService';
-import type {
-  CurrencyCode,
-  Customer,
-  ErpRole,
-  Lot,
-  PriceHistory,
-  Product,
-  SpecialPrice,
-  VolumePriceTier,
+import {
+  isProductionRole,
+  type CurrencyCode,
+  type Customer,
+  type ErpRole,
+  type Lot,
+  type PriceHistory,
+  type Product,
+  type SpecialPrice,
+  type VolumePriceTier,
 } from '../types/erp';
 import { formatCurrency, formatDisplayDate } from '../utils/formatters';
 import { EmptyState, SearchInput, StatusText } from './ui/DataTableControls';
@@ -54,7 +55,7 @@ export function ProductsView({
   specialPrices: SpecialPrice[];
   priceHistory: PriceHistory[];
 }) {
-  const canManageProducts = userRole === 'administrador' || userRole === 'panadero';
+  const canManageProducts = userRole === 'administrador' || isProductionRole(userRole);
   const canManageSpecialPrices = userRole === 'administrador' || userRole === 'caja';
   const [tab, setTab] = React.useState<'catalogo' | 'especiales' | 'historial'>('catalogo');
   const [search, setSearch] = React.useState('');
@@ -64,7 +65,6 @@ export function ProductsView({
   const [saving, setSaving] = React.useState(false);
 
   // Form states
-  const [name, setName] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [type, setType] = React.useState(BASE_PRODUCT_TYPES[0]);
   const [customTypes, setCustomTypes] = React.useState<string[]>([]);
@@ -100,7 +100,6 @@ export function ProductsView({
 
   const openNew = () => {
     setEditing(null);
-    setName('');
     setDescription('');
     setType(BASE_PRODUCT_TYPES[0]);
     setAddingType(false);
@@ -121,9 +120,8 @@ export function ProductsView({
 
   const openEdit = (p: Product) => {
     setEditing(p);
-    setName(p.name);
     setDescription(p.description);
-    setType(p.type);
+    setType(p.type || p.name || BASE_PRODUCT_TYPES[0]);
     setAddingType(false);
     setNewTypeInput('');
     setWeightGrams(p.weightGrams);
@@ -145,11 +143,14 @@ export function ProductsView({
     setSaving(true);
     setErrorMsg(null);
     try {
+      const resolvedType =
+        addingType && newTypeInput.trim() ? newTypeInput.trim() : type;
+      const derivedName = resolvedType;
       if (editing) {
         await updateProduct(ownerId, userEmail, editing, {
-          name,
+          name: derivedName,
           description,
-          type,
+          type: resolvedType,
           weightGrams,
           presentation,
           suggestedPrice,
@@ -163,9 +164,9 @@ export function ProductsView({
         });
       } else {
         await createProduct(ownerId, userEmail, {
-          name,
+          name: derivedName,
           description,
-          type,
+          type: resolvedType,
           weightGrams,
           presentation,
           suggestedPrice,
@@ -265,7 +266,7 @@ export function ProductsView({
             <SearchInput
               value={search}
               onChange={setSearch}
-              placeholder="Buscar por nombre, tipo o presentación..."
+              placeholder="Buscar por tipo o presentación..."
             />
           </div>
 
@@ -274,7 +275,7 @@ export function ProductsView({
               <EmptyState
                 icon={PackageCheck}
                 title="Sin productos registrados"
-                description="Maneja inicialmente tus dos tipos base (Panetón Clásico y Panetón de Chocolate) y agrega nuevas variedades o presentaciones cuando lo requieras."
+                description="Administra los dos tipos de panetón disponibles: Panetón Clásico y Panetón de Chocolate."
                 actionLabel={canManageProducts ? 'Crear primer producto' : undefined}
                 onAction={canManageProducts ? openNew : undefined}
               />
@@ -360,14 +361,16 @@ export function ProductsView({
                     <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
                       <div>
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-base font-semibold text-slate-900">{p.name}</h3>
+                          <h3 className="text-base font-semibold text-slate-900">
+                            {p.type || p.name}
+                          </h3>
                           <StatusText
                             tone={p.status === 'activo' ? 'emerald' : 'slate'}
                             label={p.status === 'activo' ? 'Activo' : 'Inactivo'}
                           />
                         </div>
                         <p className="text-xs text-slate-500 mt-1">
-                          {p.type} · {p.weightGrams}g · {p.presentation}
+                          {p.weightGrams}g · {p.presentation}
                         </p>
                         {p.description && (
                           <p className="text-xs text-slate-600 mt-2 line-clamp-2">{p.description}</p>
@@ -667,38 +670,28 @@ export function ProductsView({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Nombre *</label>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Ej: Panetón Clásico Artesanal"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
+                <div className="sm:col-span-2">
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-xs font-medium text-slate-700">
-                      Tipo de producto *
+                      Tipo de panetón *
                     </label>
                     <button
                       type="button"
                       onClick={() => setAddingType((v) => !v)}
                       className="text-[11px] font-medium text-slate-700 hover:text-slate-900 underline"
                     >
-                      {addingType ? 'Usar lista' : '+ Agregar otro tipo'}
+                      {addingType ? 'Usar lista base' : '+ Agregar nuevo producto'}
                     </button>
                   </div>
                   {addingType ? (
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
+                        required
                         maxLength={60}
                         value={newTypeInput}
                         onChange={(e) => setNewTypeInput(e.target.value)}
-                        placeholder="Ej: Panetón Integral / Mini"
+                        placeholder="Ej: Panetón Integral / Mini Panetón"
                         className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg"
                       />
                       <button
@@ -715,7 +708,7 @@ export function ProductsView({
                         }}
                         className="px-3 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
                       >
-                        Agregar
+                        Usar
                       </button>
                     </div>
                   ) : (
@@ -724,12 +717,10 @@ export function ProductsView({
                       onChange={(e) => {
                         const val = e.target.value;
                         setType(val);
-                        if (!editing) {
-                          if (val === 'Panetón Clásico') {
-                            setImageUrl(PRODUCT_IMAGE_PRESETS[0].url);
-                          } else if (val === 'Panetón de Chocolate') {
-                            setImageUrl(PRODUCT_IMAGE_PRESETS[1].url);
-                          }
+                        if (val === 'Panetón Clásico') {
+                          setImageUrl(PRODUCT_IMAGE_PRESETS[0].url);
+                        } else if (val === 'Panetón de Chocolate') {
+                          setImageUrl(PRODUCT_IMAGE_PRESETS[1].url);
                         }
                       }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"

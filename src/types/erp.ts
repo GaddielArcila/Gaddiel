@@ -20,11 +20,16 @@ export type NavModule =
   | 'auditoria'
   | 'configuracion';
 
-export type ErpRole = 'administrador' | 'panadero' | 'caja';
+export type ErpRole = 'administrador' | 'produccion' | 'caja' | 'panadero';
+
+export function isProductionRole(role: ErpRole): boolean {
+  return role === 'produccion' || role === 'panadero';
+}
 
 export const ROLE_LABELS: Record<ErpRole, string> = {
   administrador: 'Administrador',
-  panadero: 'Panadero',
+  produccion: 'Producción',
+  panadero: 'Producción',
   caja: 'Caja',
 };
 
@@ -43,6 +48,7 @@ export const ROLE_ALLOWED_MODULES: Record<ErpRole, NavModule[]> = {
     'auditoria',
     'configuracion',
   ],
+  produccion: ['dashboard', 'produccion', 'inventario', 'productos', 'prediccion'],
   panadero: ['dashboard', 'produccion', 'inventario', 'productos', 'prediccion'],
   caja: ['dashboard', 'ventas', 'reservas', 'clientes', 'inventario', 'productos'],
 };
@@ -51,6 +57,7 @@ export interface WorkspaceMember {
   id: string;
   ownerId: string;
   email: string;
+  username?: string;
   displayName: string;
   role: ErpRole;
   active: boolean;
@@ -76,6 +83,13 @@ export interface SegmentationConfig {
   inactiveDays: number;
 }
 
+export const DEFAULT_PICKUP_OPTIONS = [
+  'Recojo Chosica',
+  'Recojo Instituto Italiano',
+  'Shalom',
+  'Olva',
+] as const;
+
 export interface BusinessSettings {
   id: string;
   ownerId: string;
@@ -83,7 +97,9 @@ export interface BusinessSettings {
   currency: CurrencyCode;
   timezone: string;
   safetyStockDefault: number;
+  lotExpirationDays?: number;
   paymentMethods: string[];
+  pickupOptions?: string[];
   segmentationConfig: SegmentationConfig;
   createdAt?: ErpTimestamp;
   updatedAt?: ErpTimestamp;
@@ -237,11 +253,9 @@ export interface Customer {
   whatsapp: string;
   email: string;
   address: string;
-  birthDate: string;
   preferences: string;
   observations: string;
   status: 'activo' | 'inactivo';
-  loyaltyPoints: number;
   registeredDate: string;
   createdAt?: ErpTimestamp;
   updatedAt?: ErpTimestamp;
@@ -269,6 +283,8 @@ export interface Sale {
   customerId: string;
   customerName: string;
   isOccasional: boolean;
+  pickupOption?: string;
+  pickupNotes?: string;
   isNationalShipping?: boolean;
   shippingDepartment?: string;
   shippingProvince?: string;
@@ -331,6 +347,8 @@ export interface Reservation {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  pickupOption?: string;
+  pickupNotes?: string;
   isNationalShipping?: boolean;
   shippingDepartment?: string;
   shippingProvince?: string;

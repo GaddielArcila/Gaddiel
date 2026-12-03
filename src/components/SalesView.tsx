@@ -26,6 +26,7 @@ import {
   SearchInput,
   StatusText,
 } from './ui/DataTableControls';
+import { PickupSection } from './ui/PickupSection';
 
 interface DraftSaleLine {
   lotId: string;
@@ -86,6 +87,8 @@ export function SalesView({
   const [isFullPayment, setIsFullPayment] = React.useState(true);
   const [paidAmount, setPaidAmount] = React.useState(0);
   const [observations, setObservations] = React.useState('');
+  const [pickupOption, setPickupOption] = React.useState('');
+  const [pickupNotes, setPickupNotes] = React.useState('');
   const [isNationalShipping, setIsNationalShipping] = React.useState(false);
   const [shippingDepartment, setShippingDepartment] = React.useState('');
   const [shippingProvince, setShippingProvince] = React.useState('');
@@ -165,6 +168,8 @@ export function SalesView({
     setSaleDate(today);
     setPaymentMethod(paymentMethods[0] || 'Efectivo');
     setIsFullPayment(true);
+    setPickupOption('');
+    setPickupNotes('');
     setIsNationalShipping(false);
     setShippingDepartment('');
     setShippingProvince('');
@@ -211,6 +216,21 @@ export function SalesView({
     );
   };
 
+  const handleSelectPickupOption = (nextOption: string) => {
+    const prevWasCourier = /shalom|olva/i.test(pickupOption);
+    const nextIsCourier = /shalom|olva/i.test(nextOption);
+    setPickupOption(nextOption);
+    if (nextIsCourier) {
+      setIsNationalShipping(true);
+      setTransportAgency(nextOption.trim());
+    } else if (prevWasCourier) {
+      setIsNationalShipping(false);
+      setTransportAgency((prevAgency) =>
+        /shalom|olva/i.test(prevAgency) ? '' : prevAgency
+      );
+    }
+  };
+
   const handleSubmitSale = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -253,6 +273,8 @@ export function SalesView({
         customerId: finalCustId,
         customerName: finalCustName,
         isOccasional: customerMode !== 'registrado',
+        pickupOption,
+        pickupNotes,
         isNationalShipping,
         shippingDepartment,
         shippingProvince,
@@ -558,6 +580,12 @@ export function SalesView({
                           <span className="block truncate max-w-[200px]">
                             {s.items.map((it) => `${it.productName} (${it.quantity})`).join(', ')}
                           </span>
+                          {s.pickupOption && (
+                            <span className="block text-[11px] text-slate-500 mt-0.5 truncate max-w-[200px]">
+                              Recojo: {s.pickupOption}
+                              {s.pickupNotes ? ` (${s.pickupNotes})` : ''}
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
                           {formatCurrency(s.total, currency)}
@@ -615,6 +643,9 @@ export function SalesView({
                                   : undefined,
                                 paymentMethod: s.paymentMethod,
                                 paymentStatus: s.paymentStatus,
+                                deliveryInfo: s.pickupOption
+                                  ? `Recojo: ${s.pickupOption}${s.pickupNotes ? ` (${s.pickupNotes})` : ''}`
+                                  : undefined,
                                 items: s.items.map((it) => ({
                                   name: it.productName,
                                   lotCode: it.lotCode,
@@ -1050,19 +1081,24 @@ export function SalesView({
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-3">
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isNationalShipping}
-                    onChange={(e) => setIsNationalShipping(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                  Envío Nacional (Despacho a otro departamento / provincia)
-                </label>
+              <PickupSection
+                settings={settings}
+                pickupOption={pickupOption}
+                onChangePickupOption={handleSelectPickupOption}
+                pickupNotes={pickupNotes}
+                onChangePickupNotes={setPickupNotes}
+                onError={setErrorMsg}
+              />
 
-                {isNationalShipping && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              {isNationalShipping && (
+                <div className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Envío Nacional (Despacho a otro departamento / provincia)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[11px] text-slate-600 mb-1">Departamento</label>
                       <input
@@ -1124,8 +1160,8 @@ export function SalesView({
                       />
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Observaciones</label>

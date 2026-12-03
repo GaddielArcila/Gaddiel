@@ -15,13 +15,14 @@
     },
     "WorkspaceMember": {
       "title": "WorkspaceMember",
-      "description": "Miembro autorizado del espacio compartido y su rol operativo (administrador, panadero, caja).",
+      "description": "Miembro autorizado del espacio compartido y su rol operativo (administrador, produccion, panadero, caja).",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^erp_workspace$" },
         "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["administrador", "panadero", "caja"] },
+        "role": { "type": "string", "enum": ["administrador", "produccion", "panadero", "caja"] },
         "active": { "type": "boolean" },
         "uid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
